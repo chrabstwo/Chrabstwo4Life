@@ -381,7 +381,8 @@
             font-variant-numeric: tabular-nums;
         }
         .cloud-col-state { font-size: 12px; color: #cbd5e1; line-height: 1.4; margin-top: 5px; }
-        .draft-progress-note { margin: 8px 0 4px; padding: 7px 9px; border-radius: 6px; background: #203047; color: #bfdbfe; font-size: 11px; line-height: 1.4; }
+        .admin-image-fields input:disabled, .admin-image-fields .is-disabled { opacity: .45; }
+        .admin-image-fields input:disabled, .admin-image-fields input:disabled::file-selector-button { cursor: not-allowed; }
         #cloud-differences { font-size: 12px; color: #cbd5e1; white-space: pre-line; margin: -4px 0 12px; }
         .cloud-btn {
             width: 100%;
@@ -452,7 +453,17 @@
         .cloud-status-box[data-mode=conflict] { color: #fcd34d; }
         .cloud-status-box[data-mode=error] { color: #fdba74; }
         .cloud-save-info { font-size: 11px; color: #94a3b8; margin-top: 7px; line-height: 1.35; }
-        .cloud-save-info time { display: block; margin-top: 2px; color: #e2e8f0; font-variant-numeric: tabular-nums; }
+        .cloud-status-wrap { position: relative; }
+        .cloud-status-wrap:focus-visible { outline: 2px solid #5eead4; outline-offset: 2px; border-radius: 7px; }
+        .cloud-save-tooltip {
+            position: absolute; inset: auto 0 calc(100% + 7px); z-index: 5;
+            padding: 10px 12px; background: #141922; border: 1px solid #475569; border-radius: 8px;
+            box-shadow: 0 6px 20px #0008; visibility: hidden; pointer-events: none;
+        }
+        .cloud-status-wrap:hover .cloud-save-tooltip, .cloud-status-wrap:focus-within .cloud-save-tooltip { visibility: visible; }
+        .cloud-save-tooltip .cloud-save-info { margin: 0; }
+        .cloud-save-tooltip .cloud-save-info + .cloud-save-info { border-top: 1px solid #2a2e3d; margin-top: 8px; padding-top: 8px; }
+        .cloud-save-tooltip time, .cloud-save-count { display: block; margin-top: 3px; color: #e2e8f0; font-variant-numeric: tabular-nums; }
 
         /* --- ANIMACJA ŁADOWANIA (KROPKI) --- */
         .loading-dots {
@@ -683,10 +694,14 @@
 
     <div class="menu-section" id="cloud-section">
         <h4>Chmura</h4>
-        <button id="cloud-status-indicator" type="button" class="cloud-status-box" disabled>Sprawdzanie stanu…</button>
+        <div class="cloud-status-wrap" id="cloud-status-wrap" role="group" aria-label="Szczegóły synchronizacji">
+            <button id="cloud-status-indicator" type="button" class="cloud-status-box" disabled>Sprawdzanie stanu…</button>
+            <div class="cloud-save-tooltip" id="cloud-save-tooltip" role="tooltip" hidden>
+                <div class="cloud-save-info" id="sidebar-local-save" hidden>Ostatni zapis lokalny<time id="sidebar-local-time"></time><span class="cloud-save-count" id="sidebar-local-state"></span></div>
+                <div class="cloud-save-info" id="sidebar-cloud-save" hidden>Ostatni zapis w chmurze<time id="sidebar-cloud-time"></time><span class="cloud-save-count" id="sidebar-cloud-state"></span></div>
+            </div>
+        </div>
         <div class="cloud-save-info" id="cloud-status-detail" role="status" hidden></div>
-        <div class="cloud-save-info" id="sidebar-local-save" hidden>Ostatni zapis lokalny<time id="sidebar-local-time"></time></div>
-        <div class="cloud-save-info" id="sidebar-cloud-save" hidden>Ostatni zapis w chmurze<time id="sidebar-cloud-time"></time></div>
         <button id="import-legacy" class="user-action-btn" style="margin-top:6px" hidden>Wczytaj dawny zapis z tej przeglądarki</button>
     </div>
 
@@ -895,11 +910,29 @@
     let reviewedRemote = null;
     let reviewingCloud = false;
     let choosingCloud = false;
+    let lastLocalSave = null, lastCloudSave = null;
+    function saveStateLabel(record) {
+        const collected = countPublished(record.items);
+        const total = pointsLoaded ? publishedPointIds.size : '—';
+        const missing = countPublished(Object.keys(record.niemam));
+        return `Stan: ${collected}/${total}${isCukierki || missing ? ` · ${missing} „Nie ma”` : ''}`;
+    }
     function renderLastSave(side, record) {
         byId(`sidebar-${side}-save`).hidden = !record;
         const time = byId(`sidebar-${side}-time`);
         time.textContent = record ? timeLabel(record.updatedAt) : '';
         time.dateTime = record?.updatedAt || '';
+        byId(`sidebar-${side}-state`).textContent = record ? saveStateLabel(record) : '';
+    }
+    function renderSaveTooltip() {
+        const visible = indicator.getAttribute('data-mode') === 'synced' && !!(lastLocalSave || lastCloudSave);
+        const wrap = byId('cloud-status-wrap');
+        byId('cloud-save-tooltip').hidden = !visible;
+        wrap.tabIndex = visible ? 0 : -1;
+        if (visible) wrap.setAttribute('aria-describedby', 'cloud-save-tooltip');
+        else wrap.removeAttribute('aria-describedby');
+        renderLastSave('local', lastLocalSave);
+        renderLastSave('cloud', lastCloudSave);
     }
     const progress = category ? window.createMapProgress({ storage: localStorage, userId: discordUserId, eventId: EVENT_NAME,
         base: WORKER_URL, cloud: category.cloud, getToken,
@@ -917,8 +950,9 @@
             indicator.disabled = reviewingCloud || choosingCloud || !progress.canReview();
             byId('cloud-status-detail').textContent = detail || '';
             byId('cloud-status-detail').hidden = !detail;
-            renderLastSave('local', local);
-            renderLastSave('cloud', remote);
+            lastLocalSave = local ?? null;
+            lastCloudSave = remote ?? null;
+            renderSaveTooltip();
             importBtn.disabled = progress.busy();
         }
     }) : null;
@@ -929,7 +963,7 @@
     };
     function renderComparison(side, record) {
         byId(`${side}-timestamp`).textContent = record ? timeLabel(record.updatedAt) : 'Brak zapisu';
-        byId(`${side}-save-state`).textContent = record ? `Stan: ${record.items.length} zebranych · ${Object.keys(record.niemam).length} „Nie ma”` : '';
+        byId(`${side}-save-state`).textContent = record ? saveStateLabel(record) : '';
     }
     function renderDifferences(local, remote) {
         const differences = byId('cloud-differences');
@@ -1197,11 +1231,14 @@
         return L.divIcon({ className: klasaIkony, html: pinSvg, iconSize: [30, 42], iconAnchor: [15, 42], popupAnchor: [0, -38] });
     }
 
+    function countPublished(ids) {
+        const collected = new Set(ids);
+        return [...publishedPointIds].reduce((total, key) => total + Number(collected.has(key)), 0);
+    }
     function aktualizujLicznik() {
-        const collected = new Set(zebraneElementy);
-        const count = [...publishedPointIds].reduce((total, key) => total + Number(collected.has(key)), 0);
-        byId('collected-count').textContent = count;
+        byId('collected-count').textContent = countPublished(zebraneElementy);
         byId('total-count').textContent = publishedPointIds.size;
+        renderSaveTooltip();
     }
 
     window.przelaczStanPunktu = function(id, action) {
@@ -1247,8 +1284,7 @@
             marker.chrabstwoItem = item;
 
             let przyciskiHtml = '';
-            if (isStory || !strId) { przyciskiHtml = ''; }
-            else if (!published) { przyciskiHtml = '<p class="draft-progress-note">Szkic — możesz oznaczyć punkt jako zebrany dopiero po zapisaniu zmian w bazie.</p>'; }
+            if (isStory || !strId || !published) { przyciskiHtml = ''; }
             else if (isCukierki) {
                 if (czyNieMam) {
                     przyciskiHtml = `
@@ -1477,7 +1513,7 @@
         if (blob && !draftFiles.has(String(id)) && draftFiles.size >= adminClient.maxFiles) { tell('W koszyku może być maksymalnie 20 zdjęć.'); return; }
         obj.desc = root.querySelector('#admin-desc').value.trim();
         obj.imageKey = !blob && !keepFile ? imageEditor.imageKey : '';
-        obj.img = blob || obj.imageKey ? '' : img;
+        obj.img = blob || keepFile || obj.imageKey ? '' : img;
         if (blob) {
             releaseFile(id);
             draftFiles.set(id, { blob, url: URL.createObjectURL(blob) });
@@ -1511,6 +1547,8 @@
         const preview = root.querySelector('.admin-preview');
         const clear = root.querySelector('.admin-image-clear');
         const feedback = root.querySelector('.admin-image-feedback');
+        const urlLabel = root.querySelector('label[for="admin-img-url"]');
+        const fileLabel = root.querySelector('label[for="admin-img-file"]');
         const submit = root.querySelector('.admin-save-point');
         let objectUrl = '', revision = 0, releasePreview, mountedKey = '';
         const existingFile = draftFiles.get(key);
@@ -1524,7 +1562,14 @@
             submit.disabled = false;
         }
         function dispose() { dropSelection(); releasePreview?.(); }
+        function refreshLocks() {
+            url.disabled = editor.loading || !!editor.blob || editor.keepFile;
+            file.disabled = !!url.value.trim();
+            urlLabel.classList.toggle('is-disabled', url.disabled);
+            fileLabel.classList.toggle('is-disabled', file.disabled);
+        }
         function refreshImage() {
+            refreshLocks();
             const source = objectUrl || (editor.keepFile && existingFile?.url) || safeImage(url.value.trim());
             const imageKey = !source && editor.imageKey;
             clear.hidden = !(source || imageKey || url.value || missingFiles.has(key));
@@ -1538,10 +1583,11 @@
             if (imageKey) releasePreview = mountPrivateImage(preview, imageKey, () => editor.tell('Nie udało się wczytać prywatnego podglądu.'));
         }
         async function selectImage(selected) {
-            if (!selected || editor !== imageEditor || adminBusy) return;
+            if (!selected || editor !== imageEditor || adminBusy || file.disabled) return;
             const request = ++revision;
             editor.loading = true;
             submit.disabled = true;
+            refreshLocks();
             editor.tell('Sprawdzanie obrazu…');
             try {
                 const blob = await adminClient.checkFile(selected);
@@ -1555,20 +1601,21 @@
                 editor.tell('Podgląd nowego pliku · obraz zostanie wysłany przy zapisie zmian.');
             } catch (error) { if (request === revision && editor === imageEditor) editor.tell(error.message); }
             finally {
-                if (request === revision && editor === imageEditor) { editor.loading = false; submit.disabled = false; }
+                if (request === revision && editor === imageEditor) { editor.loading = false; submit.disabled = false; refreshLocks(); }
             }
         }
-        url.oninput = () => {
+        function resetImage() {
             dropSelection();
             file.value = '';
             editor.keepFile = false;
             editor.imageKey = '';
             editor.tell(url.value.trim() && !safeImage(url.value.trim()) ? 'Podaj poprawny adres zdjęcia (HTTP/HTTPS).' : '');
             refreshImage();
-        };
+        }
+        url.oninput = () => { if (!url.disabled) resetImage(); };
         url.addEventListener('mousedown', event => event.stopPropagation());
         file.onchange = () => { const selected = file.files?.[0]; file.value = ''; void selectImage(selected); };
-        clear.onclick = () => { url.value = ''; url.oninput(); };
+        clear.onclick = () => { url.value = ''; resetImage(); };
         preview.onerror = () => { preview.hidden = true; editor.tell('Nie udało się wyświetlić podglądu. Sprawdź, czy link prowadzi do obrazu.'); };
         editor.paste = event => {
             const transfer = event.clipboardData;
@@ -1579,6 +1626,7 @@
         };
         if (imageEditor) imageEditor.dispose();
         imageEditor = editor;
+        if (editor.keepFile) url.value = '';
         submit.onclick = save;
         if (missingFiles.has(key) && !existingFile) editor.tell('Plik szkicu nie jest już w pamięci. Dodaj go ponownie lub zapisz edycję bez pliku.');
         refreshImage();
