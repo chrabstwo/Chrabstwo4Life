@@ -4,27 +4,21 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Chrabstwo 4Life - Mapa Eventowa</title>
-    
-    <script>
-        if (!window.location.search.includes('event=')) {
-            window.location.replace('map.html?event=dynie2026&json=dynie26.json');
-        }
 
+    <script>
         const discordUserId = localStorage.getItem("discord_user_id");
         const wygasniecie = localStorage.getItem("login_wygasa");
         const teraz = new Date().getTime();
 
-        if (!discordUserId || !wygasniecie || teraz >= parseInt(wygasniecie)) {
+        const hasMapSession = /^\d+$/.test(discordUserId || '') && Boolean(localStorage.getItem('discord_access_token')) && Number(wygasniecie) > teraz;
+        if (!hasMapSession) {
             localStorage.removeItem("discord_user_id");
             localStorage.removeItem("discord_access_token");
             localStorage.removeItem("login_wygasa");
-            window.location.href = "login.html";
+            localStorage.removeItem("discord_display_name");
+            window.location.replace("login.html" + window.location.search);
         }
 
-        if (performance.navigation.type === 1 || performance.getEntriesByType("navigation")[0]?.type === "reload") {
-            const jsonFileCheck = new URLSearchParams(window.location.search).get('json') || 'dynie26.json';
-            localStorage.removeItem(`chrabstwo_modyfikacje_${jsonFileCheck}`);
-        }
     </script>
 
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -37,7 +31,7 @@
             background-color: #0b0e14;
             overflow: hidden;
         }
-        
+
         #counter-box {
             position: fixed;
             top: 20px;
@@ -181,9 +175,9 @@
             box-sizing: border-box;
             margin-bottom: 8px;
         }
-        .event-btn:hover { 
-            background: #1e222d; 
-            border-color: #00b894; 
+        .event-btn:hover {
+            background: #1e222d;
+            border-color: #00b894;
         }
         .event-btn.active {
             background: #141720;
@@ -405,7 +399,7 @@
         }
         .cloud-btn-download { background: #5865F2; color: white; }
         .cloud-btn-download:hover { background: #4752c4; }
-        
+
         .cloud-btn-upload { background: #334155; color: #cbd5e1; border: 1px solid #475569; }
         .cloud-btn-upload:hover { background: #3e4c66; color: white; }
 
@@ -498,6 +492,12 @@
             outline: none;
         }
         .popup-box input:focus, .popup-box textarea:focus { border-color: #00b894; }
+        .admin-image-fields label { display:block; font-size:11px; color:#cbd5e1; }
+        .admin-preview { max-height:120px; object-fit:contain; cursor:default; }
+        .admin-image-feedback { color:#cbd5e1; font-size:11px; margin:4px 0 7px; }
+        .admin-save-point, .admin-image-clear { border:0; border-radius:6px; padding:7px 10px; cursor:pointer; background:#008d70; color:#fff; }
+        .admin-image-clear { background:#475569; }
+        .admin-box button:disabled, .admin-save-point:disabled { opacity:.55; cursor:not-allowed; }
         .popup-img {
             max-width: 100%;
             border-radius: 6px;
@@ -545,15 +545,33 @@
         #image-modal img {
             max-width: 90%; max-height: 90%; border-radius: 8px; border: 2px solid #2a2e3d;
         }
+        #event-menu summary { cursor: pointer; font-size: 12px; color: #cbd5e1; padding: 7px 0; }
+        .event-group-title { font-weight: 650; font-size: 13px; color: #e2e8f0; margin: 8px 0; }
+        #discord-display-name { color: #94a3b8; font-size: 12px; overflow-wrap: anywhere; margin: 0 0 10px; }
+        #map-notice { position: fixed; z-index: 1001; top: 68px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 24px); border: 1px solid #334155; background: #1e222d; padding: 8px 12px; color: #e2e8f0; border-radius: 7px; font: 13px sans-serif; text-align: center; }
+        #map-error { position: fixed; z-index: 1000; top: 50%; left: 50%; transform: translate(-50%, -50%); width: max-content; max-width: calc(100vw - 24px); box-sizing: border-box; border: 1px solid #ef4444; border-radius: 8px; background: #1e222d; padding: 14px; color: #fff; font: 600 15px sans-serif; text-align: center; pointer-events: none; }
+        #map-error button { margin-top: 8px; pointer-events: auto; }
+        #admin-catalog-view label { display: block; font-size: 12px; margin-top: 5px; }
+        #admin-catalog-view input[type=checkbox] { width: auto; }
+        #admin-catalog-view { overflow-wrap: anywhere; }
+        #admin-catalog-list li { margin: 6px 0; }
+        .cloud-modal { max-width: calc(100vw - 24px); box-sizing: border-box; }
+        [hidden] { display: none !important; }
+        @media (max-width: 540px) { #sidebar { max-height: 58dvh; } #counter-box { top: 10px; white-space: nowrap; max-width: calc(100vw - 24px); } #map-notice { top: 57px; } }
     </style>
 </head>
 <body>
 
 <div id="global-spinner-overlay">
     <div class="spinner-circle"></div>
-    <div style="font-size: 14px; font-weight: 600; letter-spacing: 0.5px;">Synchronizacja z chmurą...</div>
+    <div style="font-size: 14px; font-weight: 600; letter-spacing: 0.5px;">Wczytywanie mapy…</div>
 </div>
 
+<div id="map-notice" role="status" hidden></div>
+<div id="map-error" hidden>
+    <div role="alert">Błąd łączenia z bazą danych</div>
+    <button id="map-retry" type="button" class="user-action-btn">Spróbuj ponownie</button>
+</div>
 <div id="counter-box">
     <span id="counter-label">Zebranych znajdziek:</span> <span id="collected-count">0</span>/<span id="total-count">0</span>
 </div>
@@ -596,7 +614,7 @@
 </div>
 
 <div id="image-modal" onclick="zamknijZdjecie()">
-    <img id="modal-img" src="" alt="Powiększony screen">
+    <img id="modal-img" src="" alt="Powiększony screen" referrerpolicy="no-referrer">
 </div>
 
 <div id="sidebar" onclick="rozwinJesliZminimalizowany(event)">
@@ -613,8 +631,10 @@
             </button>
         </div>
     </div>
-    
-    <div class="menu-section">
+
+    <div id="discord-display-name" hidden></div>
+    <div class="menu-section" id="event-menu" aria-label="Kategorie mapy"></div>
+    <div class="menu-section" id="progress-section">
         <h4 id="progress-header-title">Postęp znajdziek</h4>
         <label style="display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; margin-bottom: 10px; color: #cbd5e1;">
             <input type="checkbox" id="hide-collected-chk" style="accent-color: #00b894; width: 16px; height: 16px; cursor: pointer;">
@@ -623,33 +643,51 @@
         <button id="reset-progress-btn" class="user-action-btn" style="background: #334155; font-size: 12px;">Zresetuj lokacje</button>
     </div>
 
-    <div class="menu-section">
-        <h4>Wybierz event</h4>
-        <a href="map.html?event=dynie2026&json=dynie26.json" class="event-btn" id="btn-dynie2026">🎃 Dynie Halloween 2026</a>
-        <a href="map.html?event=cukierki2026&json=cukierki26.json" class="event-btn" id="btn-cukierki2026">🍬 Cukierki (NPC) 2026</a>
-        <a href="fabula.html" class="event-btn" style="text-decoration: none;">📖 Fabuła Halloween 2026</a>
-    </div>
-
-    <div class="menu-section">
+    <div class="menu-section" id="cloud-section">
         <h4>Chmura</h4>
         <div id="cloud-status-indicator" class="cloud-status-box" onclick="otworzRecznaSynchronizacje()">
             Sprawdzanie stanu...
         </div>
+        <button id="import-legacy" class="user-action-btn" style="margin-top:6px" hidden>Wczytaj dawny zapis z tej przeglądarki</button>
     </div>
 
-    <div class="menu-section admin-box">
+    <div class="menu-section admin-box" id="admin-section" hidden>
         <h4>Panel Administratora</h4>
-        <div id="admin-login-view">
-            <input type="password" id="admin-pass" placeholder="Hasło admina">
-            <button id="admin-login-btn">Zaloguj</button>
-            <div id="admin-err" class="admin-status" style="color: #ff5252; display: none;">Błędne hasło!</div>
+        <button id="admin-catalog-btn" type="button" aria-expanded="false">Zarządzaj wydarzeniami</button>
+        <div id="admin-catalog-view" hidden>
+            <div id="admin-catalog-status" class="admin-status" role="status" aria-live="polite"></div>
+            <div id="admin-catalog-lock" class="admin-status" hidden>Zapisz lub usuń szkice zdjęć i wyłącz tryb edycji, aby zmienić katalog.</div>
+            <div id="admin-import-view" hidden>
+                <label for="admin-import-file">Prywatny pakiet migracyjny (.json)</label>
+                <input id="admin-import-file" type="file" accept=".json,application/json">
+                <button id="admin-import-btn" type="button">Zaimportuj dane mapy</button>
+            </div>
+            <ul id="admin-catalog-list"></ul>
+            <form id="admin-create-event" hidden>
+                <label for="new-event-id">ID wydarzenia</label>
+                <input id="new-event-id" name="id" type="text" required pattern="[a-z0-9_\-]+">
+                <label for="new-event-title">Nazwa wydarzenia</label>
+                <input id="new-event-title" name="title" type="text" required>
+                <label for="new-category-id">ID kategorii (adres mapy)</label>
+                <input id="new-category-id" name="categoryId" type="text" required pattern="[a-z0-9_\-]+">
+                <label for="new-category-title">Nazwa kategorii</label>
+                <input id="new-category-title" name="categoryTitle" type="text" required>
+                <label for="new-category-kind">Rodzaj punktów</label>
+                <select id="new-category-kind" name="kind"><option value="collectible">Znajdźki</option><option value="npc">NPC</option><option value="story">Fabuła</option></select>
+                <label><input name="cloud" type="checkbox" checked> Synchronizuj postęp w chmurze</label>
+                <label><input name="makeDefault" type="checkbox"> Ustaw jako kategorię domyślną</label>
+                <button type="submit">Utwórz wydarzenie</button>
+            </form>
         </div>
-        <div id="admin-logged-view" style="display: none;">
-            <div class="admin-status" style="color: #00b894; font-weight: bold; margin-bottom: 6px;">✓ Tryb edycji/dodawania aktywny</div>
-            <button id="admin-logout-btn" style="background: #ef4444; margin-bottom: 8px;">Zablokuj panel</button>
-            
+        <button id="admin-open-btn" hidden>Włącz tryb edycji</button>
+        <div id="admin-status" class="admin-status" role="status" aria-live="polite"></div>
+        <div id="admin-logged-view" hidden>
+            <button id="admin-close-btn" style="background: #475569; margin-bottom: 8px;">Wyłącz tryb edycji</button>
             <div style="font-size: 11px; color: #94a3b8; margin-bottom: 4px;">Koszyk zmian dla: <b id="current-json-label" style="color:#00b894;"></b></div>
-            <button onclick="kopiujCaloscJson()" style="background: #3b82f6; margin-bottom: 6px;">Kopiuj całą tablicę JSON</button>
+            <div style="display:flex; gap:6px; margin-bottom:6px;">
+                <button id="admin-copy-btn" style="background: #3b82f6; flex:1;">Kopiuj całą tablicę JSON</button>
+                <button id="admin-publish-btn" style="flex:1;">Zapisz zmiany</button>
+            </div>
             <div id="cart-items" class="changes-cart">Brak lokalnych zmian.</div>
         </div>
     </div>
@@ -662,346 +700,343 @@
 <div id="map"></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script>
+<script src="progress-client.js"></script>
+<script src="map-admin-client.js"></script>
+<script src="story-markers.js"></script>
+<script type="module">
     const WORKER_URL = "https://patient-star-01ba.frebcraft17.workers.dev";
-    const urlParams = new URLSearchParams(window.location.search);
-    const EVENT_NAME = urlParams.get('event') || 'dynie2026';
-    const JSON_FILE = urlParams.get('json') || 'dynie26.json';
-
-    let czyJestKonflikt = false; // Żelazna flaga blokująca automatyczne nadpisywanie w tle po konflikcie
-
-    const isCukierki = EVENT_NAME.includes('cukierki') || JSON_FILE.includes('cukierki');
+    if (!hasMapSession) throw new Error('Brak sesji');
+    const initialToken = localStorage.getItem('discord_access_token');
+    const getToken = () => localStorage.getItem('discord_user_id') === discordUserId && localStorage.getItem('discord_access_token') === initialToken ? initialToken : null;
+    const adminClient = window.mapAdminClient;
+    async function currentMember() {
+        const token = getToken();
+        if (!token) return { denied: true, expired: true };
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 8000);
+        try {
+            const response = await fetch(`${WORKER_URL}/members/read`, {
+                headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', credentials: 'omit', redirect: 'error', signal: controller.signal
+            });
+            if ([401, 403].includes(response.status)) return { denied: true, expired: response.status === 401 };
+            if (!response.ok) return null;
+            const data = await response.json();
+            return data?.allowed === true ? data : { denied: true };
+        } catch { return null; }
+        finally { clearTimeout(timer); }
+    }
+    const membership = currentMember();
+    const byId = id => document.getElementById(id);
+    const notice = byId('map-notice');
+    const tell = message => { notice.textContent = message; notice.hidden = !message; };
+    const spinner = byId('global-spinner-overlay');
+    const mapError = byId('map-error');
+    const retry = byId('map-retry');
+    function showMapError(onRetry) {
+        spinner.style.display = 'none';
+        tell('');
+        retry.onclick = onRetry;
+        mapError.hidden = false;
+    }
+    const catalog = await adminClient.catalog(WORKER_URL, getToken()).catch(() => null);
+    const groups = catalog?.events ?? [];
+    const categories = groups.flatMap(group => group.categories);
+    const requested = new URLSearchParams(location.search).get('event');
+    const category = categories.find(item => item.id === requested) || categories.find(item => item.id === catalog?.defaultCategory) || categories[0];
+    const EVENT_NAME = category?.id;
+    // Only used to find drafts saved by the old editor; never used as a URL.
+    const oldDraftFiles = new Map([['ozdoby2026', 'ozdoby26.json'], ['dynie2026', 'dynie26.json'], ['cukierki2026', 'cukierki26.json'], ['fabula2026', 'FABULAH.json']]);
+    const isCukierki = category?.kind === 'npc';
+    const isStory = category?.kind === 'story';
+    const menu = byId('event-menu');
+    function fillMenu(target, groups) {
+        for (const group of groups) {
+            const heading = document.createElement('div');
+            heading.className = 'event-group-title';
+            heading.textContent = group.title;
+            target.append(heading);
+            for (const entry of group.categories) {
+                const link = document.createElement('a');
+                link.className = 'event-btn';
+                link.textContent = entry.title;
+                link.href = `map.html?event=${encodeURIComponent(entry.id)}`;
+                if (entry === category) { link.classList.add('active'); link.setAttribute('aria-current', 'page'); }
+                target.append(link);
+            }
+        }
+    }
+    const heading = document.createElement('h4'); heading.textContent = 'Aktualny event'; menu.append(heading);
+    fillMenu(menu, groups.filter(group => group.status === 'active'));
+    const archived = groups.filter(group => group.status === 'archive');
+    if (archived.length) {
+        const drawer = document.createElement('details');
+        drawer.open = archived.some(group => group.categories.includes(category));
+        const summary = document.createElement('summary'); summary.textContent = 'Archiwum'; drawer.append(summary);
+        fillMenu(drawer, archived); menu.append(drawer);
+    }
+    if (!category) {
+        const note = document.createElement('div');
+        note.className = 'event-group-title';
+        note.textContent = catalog ? 'Brak dostępnych kategorii' : 'Katalog niedostępny';
+        menu.append(note);
+    }
+    let adminAllowed = false;
+    void membership.then(member => {
+        if (member?.denied) {
+            clearSession();
+            if (member.expired) sessionStorage.setItem('chrabstwo_login_message', 'Sesja Discord wygasła. Zaloguj się ponownie.');
+            window.location.replace('login.html' + window.location.search);
+            return;
+        }
+        const displayName = member?.displayName || localStorage.getItem('discord_display_name');
+        if (displayName) { byId('discord-display-name').textContent = displayName; byId('discord-display-name').hidden = false; }
+        adminAllowed = member?.isAdmin === true;
+        byId('admin-section').hidden = !adminAllowed;
+        odswiezPanelAdmina();
+    });
+    byId('current-json-label').textContent = category?.title ?? '';
+    byId('counter-box').hidden = !category || isStory;
+    byId('progress-section').hidden = !category || isStory;
+    byId('cloud-section').hidden = !category || isStory;
     if (isCukierki) {
-        document.getElementById('counter-label').innerText = 'Odwiedzonych NPC:';
-        document.getElementById('progress-header-title').innerText = 'Postęp NPC';
-        document.getElementById('hide-collected-label').innerText = 'Ukryj odwiedzonych';
+        byId('counter-label').textContent = 'Odwiedzonych NPC:';
+        byId('progress-header-title').textContent = 'Postęp NPC';
+        byId('hide-collected-label').textContent = 'Ukryj odwiedzonych';
     }
 
-    const activeBtn = document.getElementById(`btn-${EVENT_NAME}`);
-    if (activeBtn) activeBtn.classList.add('active');
-    document.getElementById('current-json-label').innerText = JSON_FILE;
-
     const sidebar = document.getElementById("sidebar");
-    function przelaczMinimalizacje(event) {
+    window.przelaczMinimalizacje = function(event) {
         event.stopPropagation();
         sidebar.classList.toggle("minimized");
         localStorage.setItem("sidebar_minimized", sidebar.classList.contains("minimized"));
     }
-    function rozwinJesliZminimalizowany(event) {
+    window.rozwinJesliZminimalizowany = function(event) {
         if (sidebar.classList.contains("minimized")) {
             sidebar.classList.remove("minimized");
             localStorage.setItem("sidebar_minimized", "false");
         }
     }
-    function wylogujSie(event) {
+    function clearSession() {
+        for (const key of ['discord_user_id', 'discord_access_token', 'login_wygasa', 'discord_display_name']) localStorage.removeItem(key);
+    }
+    window.wylogujSie = function(event) {
         event.stopPropagation();
-        if (confirm("Czy na pewno chcesz się wylogować?")) {
-            localStorage.removeItem("discord_user_id");
-            localStorage.removeItem("discord_access_token");
-            localStorage.removeItem("login_wygasa");
-            sessionStorage.removeItem("admin_zalogowany");
-            window.location.href = "login.html";
+        if (confirm('Czy na pewno chcesz się wylogować?')) {
+            clearSession();
+            window.location.href = 'login.html';
         }
     }
     if (localStorage.getItem("sidebar_minimized") === "true") sidebar.classList.add("minimized");
 
-    const HASLO_ADMINA = "admin2026";
-    let czyAdmin = sessionStorage.getItem("admin_zalogowany") === "true";
+    let czyAdmin = false, adminBusy = false, adminRevision = null, pointsLoaded = false;
+    let catalogBusy = false, adminCatalogData = null;
+    const sayAdmin = text => { byId('admin-status').textContent = text; };
     let zebraneElementy = [];
-    let statusNieMam = JSON.parse(localStorage.getItem(`chrabstwo_niemam_${EVENT_NAME}`) || "{}");
-    let ukryjZebrane = localStorage.getItem(`chrabstwo_ukryj_zebrane_${EVENT_NAME}`) === "true";
-
-    const hideCollectedChk = document.getElementById("hide-collected-chk");
+    let statusNieMam = {};
+    const hideKey = `chrabstwo_hide_v2:${discordUserId}:${EVENT_NAME}`;
+    let ukryjZebrane = localStorage.getItem(hideKey) === 'true';
+    const hideCollectedChk = byId('hide-collected-chk');
     hideCollectedChk.checked = ukryjZebrane;
-    hideCollectedChk.addEventListener("change", (e) => {
+    hideCollectedChk.addEventListener('change', e => {
         ukryjZebrane = e.target.checked;
-        localStorage.setItem(`chrabstwo_ukryj_zebrane_${EVENT_NAME}`, ukryjZebrane);
+        localStorage.setItem(hideKey, ukryjZebrane);
         odswiezMarkeryNaMapie();
     });
-
-    const localKey = `chrabstwo_zebrane_${EVENT_NAME}`;
-    const localMetaKey = `chrabstwo_meta_${EVENT_NAME}`;
-    const localModKey = `chrabstwo_modyfikacje_${JSON_FILE}`;
-
-    let modyfikowaneElementy = JSON.parse(localStorage.getItem(localModKey) || "{}");
-
-    function pobierzLokalne() {
-        return JSON.parse(localStorage.getItem(localKey) || "[]");
-    }
-    function pobierzCzasLokalny() {
-        const meta = localStorage.getItem(localMetaKey);
-        return meta ? new Date(meta) : new Date(document.lastModified || Date.now());
-    }
-    function zapiszLokalne(items) {
-        localStorage.setItem(localKey, JSON.stringify(items));
-        localStorage.setItem(localMetaKey, new Date().toISOString());
-    }
-
-    async function sprawdzSynchronizacje() {
-        const spinner = document.getElementById("global-spinner-overlay");
-        spinner.style.display = "flex";
-
-        const lokalneDane = pobierzLokalne();
-        const czasLokalnyObj = pobierzCzasLokalny();
-        const czasLokalnyIsoSec = czasLokalnyObj.toISOString().slice(0, 19);
-
-        try {
-            const res = await fetch(`${WORKER_URL}/members/event/${EVENT_NAME}/read?discordId=${discordUserId}`);
-            if (!res.ok) throw new Error("Błąd sieci");
-            const data = await res.json();
-
-            if (!data.exists) {
-                await wyslijDoChmury(lokalneDane, true);
-                zebraneElementy = lokalneDane;
-                czyJestKonflikt = false;
-                spinner.style.display = "none";
-                uruchomMapę();
-            } else {
-                const chmuraData = data.updatedAt ? new Date(data.updatedAt) : null;
-                const czasChmuraIsoSec = chmuraData ? chmuraData.toISOString().slice(0, 19) : "";
-                
-                if (data.niemam && typeof data.niemam === 'object') {
-                    statusNieMam = data.niemam;
-                    localStorage.setItem(`chrabstwo_niemam_${EVENT_NAME}`, JSON.stringify(statusNieMam));
-                }
-
-                const identyczneCzasy = czasLokalnyIsoSec && czasChmuraIsoSec && (czasLokalnyIsoSec === czasChmuraIsoSec);
-                
-                const chmuraDane = data.items || [];
-                const setLok = new Set(lokalneDane);
-                const setChm = new Set(chmuraDane);
-                const identyczneTablice = setLok.size === setChm.size && [...setLok].every(id => setChm.has(id));
-
-                const chmuraNiemam = data.niemam || {};
-                const identyczneNiemam = JSON.stringify(statusNieMam) === JSON.stringify(chmuraNiemam);
-
-                if (identyczneCzasy || (identyczneTablice && identyczneNiemam)) {
-                    zebraneElementy = lokalneDane;
-                    czyJestKonflikt = false;
-                    aktualizujStatusChmury(true, chmuraData || czasLokalnyObj);
-                } else {
-                    // Wykryto różnicę! Ustawiamy flagę konfliktu - od teraz ŻADNE kliknięcie nie pójdzie samo do chmury
-                    czyJestKonflikt = true;
-                    zebraneElementy = lokalneDane;
-                    aktualizujStatusChmury(false, chmuraData, "Konflikt / Niezsynchronizowane");
-                }
-                spinner.style.display = "none";
-                uruchomMapę();
-            }
-        } catch (e) {
-            czyJestKonflikt = true; // Offline oznacza brak pełnej synchronizacji
-            zebraneElementy = lokalneDane;
-            aktualizujStatusChmury(false, null, "Tryb offline");
-            spinner.style.display = "none";
-            uruchomMapę();
-        }
-    }
-
-    function aktualizujStatusChmury(zsynchronizowano, data, customText = null) {
-        const indicator = document.getElementById("cloud-status-indicator");
-        const dataStr = data ? data.toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-';
-        
-        if (customText && customText.includes("offline")) {
-            indicator.style.color = "#f59e0b";
-            indicator.innerHTML = `⚠️ Tryb offline<br><span style="color:#64748b; font-size:10px;">Brak połączenia z chmurą</span>`;
-            return;
-        }
-        if (customText) {
-            indicator.style.color = "#f59e0b";
-            indicator.innerHTML = `⚠️ ${customText}<br><span style="color:#64748b; font-size:10px;">z dnia ${dataStr} (Kliknij)</span>`;
-            return;
-        }
-        if (zsynchronizowano) {
-            indicator.style.color = "#00b894";
-            indicator.innerHTML = `✓ Zsynchronizowano z chmurą<br><span style="color:#64748b; font-size:10px;">z dnia ${dataStr}</span>`;
-        } else {
-            indicator.style.color = "#f59e0b";
-            indicator.innerHTML = `⚠️ Tryb offline<br><span style="color:#64748b; font-size:10px;">Brak połączenia z chmurą</span>`;
-        }
-    }
-
-    window.otworzRecznaSynchronizacje = async function() {
-        let dataChmuryStr = "-";
-        let chmuraDateObj = null;
-        let maPolaczenie = true;
-
-        try {
-            const res = await fetch(`${WORKER_URL}/members/event/${EVENT_NAME}/read?discordId=${discordUserId}`);
-            if (res.ok) {
-                const data = await res.json();
-                if (data.exists && data.updatedAt) {
-                    chmuraDateObj = new Date(data.updatedAt);
-                    dataChmuryStr = chmuraDateObj.toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-                }
-            }
-        } catch(e) {
-            maPolaczenie = false;
-        }
-
-        if (!maPolaczenie) {
-            alert("Brak połączenia z chmurą (Tryb offline). Nie można otworzyć panelu synchronizacji.");
-            return;
-        }
-        
-        const lokalnyDateObj = pobierzCzasLokalny();
-        const lokalnyIsoSec = lokalnyDateObj.toISOString().slice(0, 19);
-        const chmuraIsoSec = chmuraDateObj ? chmuraDateObj.toISOString().slice(0, 19) : "";
-
-        if (!czyJestKonflikt && lokalnyIsoSec && chmuraIsoSec && (lokalnyIsoSec === chmuraIsoSec)) {
-            aktualizujStatusChmury(true, chmuraDateObj);
-            return;
-        }
-
-        document.getElementById("local-timestamp").innerText = lokalnyDateObj.toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-        document.getElementById("cloud-timestamp").innerText = dataChmuryStr;
-        document.getElementById("cloud-overlay").style.display = "flex";
-    };
-
-    window.zamknijCloudModal = function() { document.getElementById("cloud-overlay").style.display = "none"; };
-    
-    window.akcjaPobierzZChmury = async function() {
-        const btn = document.getElementById("btn-download-cloud");
-        const spanEl = btn.querySelector("span");
-        const orgHtml = spanEl.innerHTML;
-        spanEl.innerHTML = '<span class="loading-dots"><span></span><span></span><span></span></span>';
-        btn.disabled = true;
-
-        try {
-            const res = await fetch(`${WORKER_URL}/members/event/${EVENT_NAME}/read?discordId=${discordUserId}`);
-            if (res.ok) {
-                const data = await res.json();
-                if (data.exists) {
-                    zebraneElementy = data.items || [];
-                    zapiszLokalne(zebraneElementy);
-                    if (data.niemam && typeof data.niemam === 'object') {
-                        statusNieMam = data.niemam;
-                        localStorage.setItem(`chrabstwo_niemam_${EVENT_NAME}`, JSON.stringify(statusNieMam));
-                    }
-                    const cloudDate = data.updatedAt ? new Date(data.updatedAt) : new Date();
-                    localStorage.setItem(localMetaKey, cloudDate.toISOString());
-                    czyJestKonflikt = false; // Rozwiązano konflikt!
-                    aktualizujStatusChmury(true, cloudDate);
-                    odswiezMarkeryNaMapie();
-                    document.getElementById("cloud-overlay").style.display = "none";
-                } else {
-                    alert("Brak zapisu w chmurze dla tego konta.");
-                }
-            } else {
-                alert("Błąd połączenia z chmurą.");
-            }
-        } catch(e) {
-            alert("Błąd sieci. Sprawdź połączenie.");
-        } finally {
-            spanEl.innerHTML = orgHtml;
-            btn.disabled = false;
-        }
-    };
-
-    window.akcjaWyslijDoChmury = async function() {
-        const btn = document.getElementById("btn-upload-cloud");
-        const spanEl = btn.querySelector("span");
-        const orgHtml = spanEl.innerHTML;
-        spanEl.innerHTML = '<span class="loading-dots"><span></span><span></span><span></span></span>';
-        btn.disabled = true;
-
-        const lokalneDane = pobierzLokalne();
-        const success = await wyslijDoChmury(lokalneDane, false);
-        
-        spanEl.innerHTML = orgHtml;
-        btn.disabled = false;
-
-        if (success) {
-            zebraneElementy = lokalneDane;
-            czyJestKonflikt = false; // Rozwiązano konflikt!
-            document.getElementById("cloud-overlay").style.display = "none";
-        } else {
-            alert("Nie udało się wysłać danych do chmury. Sprawdź połączenie z internetem.");
-        }
-    };
-
-    async function wyslijDoChmury(items, migracja = false) {
-        const endpoint = migracja ? `${WORKER_URL}/members/event/${EVENT_NAME}/migrate` : `${WORKER_URL}/members/event/${EVENT_NAME}/write`;
-        try {
-            const nowIso = new Date().toISOString();
-            const payload = { 
-                discordId: discordUserId, 
-                items: items, 
-                niemam: statusNieMam, 
-                updatedAt: nowIso 
+    const localModKey = `chrabstwo_map_admin_drafts:${discordUserId}:${EVENT_NAME}`;
+    const legacyModKey = oldDraftFiles.has(EVENT_NAME) ? `chrabstwo_modyfikacje_${oldDraftFiles.get(EVENT_NAME)}` : null;
+    let modyfikowaneElementy = Object.create(null), basePointsForDrafts = Object.create(null);
+    let missingFiles = new Set();
+    const draftFiles = new Map();
+    let draftsLoaded = false;
+    const indicator = byId('cloud-status-indicator');
+    const importBtn = byId('import-legacy');
+    const timeLabel = value => value ? new Date(value).toLocaleString('pl-PL') : '—';
+    let reviewedRemote = null;
+    const progress = category ? window.createMapProgress({ storage: localStorage, userId: discordUserId, eventId: EVENT_NAME,
+        base: WORKER_URL, cloud: category.cloud, getToken,
+        onStatus(mode, state, remote, detail) {
+            zebraneElementy = [...state.items];
+            statusNieMam = { ...state.niemam };
+            const labels = {
+                ready: 'Chmura gotowa — brak wcześniejszego zapisu', synced: '✓ Zsynchronizowano',
+                loading: 'Sprawdzanie chmury…', pending: 'Zapisano lokalnie · oczekuje na chmurę', saving: 'Zapisywanie w chmurze…',
+                local: 'Zapis na tym urządzeniu · chmura jeszcze nieaktywna',
+                conflict: '⚠ Różne zapisy · kliknij, aby porównać', error: '⚠ Brak synchronizacji · kliknij, aby ponowić'
             };
+            indicator.textContent = detail || labels[mode];
+            indicator.title = mode === 'synced' ? timeLabel(remote?.updatedAt) : '';
+            importBtn.disabled = progress.busy();
+        }
+    }) : null;
+    const refreshImport = () => { importBtn.hidden = !progress?.legacy(); };
+    importBtn.onclick = () => {
+        if (!confirm('To zapis ze starszej wersji mapy, bez informacji o koncie. Wczytać go jako lokalny zapis tego konta? Nie zastąpi to automatycznie danych w chmurze.')) return;
+        if (progress.importLegacy()) { refreshImport(); odswiezMarkeryNaMapie(); }
+    };
+    indicator.style.cursor = category?.cloud ? 'pointer' : 'default';
+    window.otworzRecznaSynchronizacje = async function() {
+        if (!category?.cloud || progress.busy()) return;
+        try {
+            reviewedRemote = await progress.refresh();
+            if (progress.busy()) return;
+            const local = progress.current();
+            const summarize = state => state ? `${timeLabel(state.updatedAt)} · ${state.items.length} zebranych · ${Object.keys(state.niemam).length} „Nie ma”` : 'Brak zapisu';
+            byId('local-timestamp').textContent = summarize(local);
+            byId('cloud-timestamp').textContent = summarize(reviewedRemote);
+            byId('btn-download-cloud').disabled = !reviewedRemote;
+            byId('cloud-overlay').style.display = 'flex';
+        } catch (error) { indicator.textContent = error.status === 401 ? error.message : '⚠ Nie można odczytać chmury. Zapis na urządzeniu jest zachowany.'; }
+    };
+    window.zamknijCloudModal = () => { byId('cloud-overlay').style.display = 'none'; };
+    window.akcjaWyslijDoChmury = async () => {
+        if (!confirm('Zastąpić zapis tej kategorii w chmurze wersją z tego urządzenia?')) return;
+        const button = byId('btn-upload-cloud');
+        button.disabled = true; byId('btn-download-cloud').disabled = true;
+        try { if (await progress.chooseLocal(reviewedRemote)) window.zamknijCloudModal();
+              else { window.zamknijCloudModal(); } }
+        finally { button.disabled = false; byId('btn-download-cloud').disabled = !reviewedRemote; }
+    };
+    window.akcjaPobierzZChmury = () => {
+        if (!confirm('Zastąpić lokalny zapis tej kategorii wersją z chmury?')) return;
+        if (progress.chooseRemote(reviewedRemote)) { odswiezMarkeryNaMapie(); window.zamknijCloudModal(); }
+    };
+    byId('reset-progress-btn').onclick = () => {
+        if (!confirm('Zresetować postęp tylko w tej kategorii?')) return;
+        progress.update({ items: [], niemam: {} });
+        odswiezMarkeryNaMapie();
+    };
 
-            const response = await fetch(endpoint, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-            });
-            if (response.ok) {
-                localStorage.setItem(localMetaKey, nowIso);
-                aktualizujStatusChmury(true, new Date(nowIso));
-                return true;
-            } else {
-                aktualizujStatusChmury(false, null, "Błąd zapisu w chmurze");
-                return false;
-            }
-        } catch(e) {
-            aktualizujStatusChmury(false, null, "Tryb offline");
-            return false;
+    const catalogView = byId('admin-catalog-view');
+    const catalogButton = byId('admin-catalog-btn');
+    const catalogList = byId('admin-catalog-list');
+    const createForm = byId('admin-create-event');
+    const importFile = byId('admin-import-file');
+    const sayCatalog = text => { byId('admin-catalog-status').textContent = text; };
+    function renderAdminCatalog() {
+        const canImport = adminCatalogData?.needsImport === true;
+        const editing = czyAdmin || draftFiles.size > 0;
+        const locked = catalogBusy || adminBusy || editing;
+        byId('admin-catalog-lock').hidden = !editing;
+        byId('admin-import-view').hidden = !canImport;
+        byId('admin-import-btn').disabled = locked || !importFile.files?.length;
+        importFile.disabled = locked;
+        createForm.hidden = !adminCatalogData || canImport;
+        for (const control of createForm.elements) control.disabled = locked;
+        catalogList.replaceChildren();
+        for (const group of adminCatalogData?.events ?? []) {
+            const row = document.createElement('li');
+            const hidden = adminClient.isHidden(group);
+            const action = hidden ? 'restore' : 'hide';
+            row.textContent = `${group.title} · ${hidden ? 'ukryte' : group.status === 'archive' ? 'archiwum' : 'aktywne'}`;
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = hidden ? 'Przywróć' : 'Ukryj';
+            button.disabled = locked;
+            button.onclick = () => {
+                if (confirm(`${hidden ? 'Przywrócić' : 'Ukryć'} wydarzenie „${group.title}”?`))
+                    void updateCatalog(token => adminClient.adminCatalog(WORKER_URL, token, { revision: adminCatalogData.revision, action, id: group.id }));
+            };
+            row.append(button);
+            catalogList.append(row);
         }
     }
-
-    document.getElementById("reset-progress-btn").addEventListener("click", async () => {
-        if (confirm("Czy na pewno chcesz zresetować postęp w tym evencie?")) {
-            zebraneElementy = [];
-            statusNieMam = {};
-            czyJestKonflikt = false;
-            localStorage.removeItem(`chrabstwo_niemam_${EVENT_NAME}`);
-            zapiszLokalne([]);
-            try {
-                const nowIso = new Date().toISOString();
-                await fetch(`${WORKER_URL}/members/event/${EVENT_NAME}/write`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ discordId: discordUserId, items: [], niemam: {}, updatedAt: nowIso })
-                });
-                aktualizujStatusChmury(true, new Date(nowIso));
-            } catch(e) {
-                aktualizujStatusChmury(false, null, "Tryb offline");
-            }
-            odswiezMarkeryNaMapie();
-        }
-    });
-
-    const adminLoginView = document.getElementById("admin-login-view");
-    const adminLoggedView = document.getElementById("admin-logged-view");
-    function odswiezPanelAdmina() {
-        if (czyAdmin) {
-            adminLoginView.style.display = "none";
-            adminLoggedView.style.display = "block";
-            odswiezKoszykZmian();
-        } else {
-            adminLoginView.style.display = "block";
-            adminLoggedView.style.display = "none";
-        }
-    }
-    odswiezPanelAdmina();
-
-    document.getElementById("admin-login-btn").addEventListener("click", () => {
-        if (document.getElementById("admin-pass").value === HASLO_ADMINA) {
-            czyAdmin = true;
-            sessionStorage.setItem("admin_zalogowany", "true");
-            document.getElementById("admin-err").style.display = "none";
-            document.getElementById("admin-pass").value = "";
-            odswiezPanelAdmina();
-        } else {
-            document.getElementById("admin-err").style.display = "block";
-        }
-    });
-
-    document.getElementById("admin-logout-btn").addEventListener("click", () => {
-        czyAdmin = false;
-        sessionStorage.removeItem("admin_zalogowany");
+    async function loadAdminCatalog() {
+        catalogBusy = true;
+        adminCatalogData = null;
         odswiezPanelAdmina();
-    });
+        sayCatalog('Wczytywanie katalogu…');
+        try {
+            adminCatalogData = await adminClient.adminCatalog(WORKER_URL, getToken());
+            sayCatalog(adminCatalogData.needsImport ? 'Baza oczekuje na pierwszy import.' : '');
+        } catch (error) { sayCatalog(error.message); }
+        finally { catalogBusy = false; odswiezPanelAdmina(); }
+    }
+    async function updateCatalog(operation) {
+        if (!adminAllowed || !adminCatalogData || catalogBusy || adminBusy || czyAdmin || draftFiles.size) return;
+        catalogBusy = true;
+        odswiezPanelAdmina();
+        sayCatalog('Zapisywanie katalogu…');
+        try {
+            adminCatalogData = await operation(getToken());
+            catalogBusy = false;
+            location.reload();
+        } catch (error) {
+            if (error.status === 409) {
+                await loadAdminCatalog();
+                sayCatalog('Katalog zmienił się. Sprawdź aktualny stan i ponów operację, jeśli nadal jest potrzebna.');
+            } else sayCatalog(error.message);
+        } finally { catalogBusy = false; odswiezPanelAdmina(); }
+    }
+    catalogButton.onclick = () => {
+        catalogView.hidden = !catalogView.hidden;
+        catalogButton.setAttribute('aria-expanded', String(!catalogView.hidden));
+        if (!catalogView.hidden) void loadAdminCatalog();
+    };
+    createForm.onsubmit = event => {
+        event.preventDefault();
+        const form = new FormData(createForm);
+        const text = key => String(form.get(key) ?? '').trim();
+        if (!text('title') || !text('categoryTitle')) { sayCatalog('Podaj nazwę wydarzenia i kategorii.'); return; }
+        void updateCatalog(token => adminClient.adminCatalog(WORKER_URL, token, {
+            revision: adminCatalogData.revision, action: 'create', id: text('id'), title: text('title'),
+            categoryId: text('categoryId'), categoryTitle: text('categoryTitle'), kind: text('kind'),
+            cloud: form.has('cloud'), makeDefault: form.has('makeDefault')
+        }));
+    };
+    createForm.elements.namedItem('kind').onchange = event => {
+        if (event.target.value === 'story') createForm.elements.namedItem('cloud').checked = false;
+    };
+    importFile.onchange = renderAdminCatalog;
+    byId('admin-import-btn').onclick = () => {
+        const file = importFile.files?.[0];
+        if (!file || !adminCatalogData?.needsImport) return;
+        void updateCatalog(async () => {
+            let payload;
+            try { payload = JSON.parse((await file.text()).replace(/^\uFEFF/, '')); }
+            catch { throw new Error('Nie można odczytać pakietu JSON.'); }
+            if (!Array.isArray(payload?.catalog?.events) || !payload.points || Array.isArray(payload.points) || typeof payload.points !== 'object')
+                throw new Error('Pakiet musi zawierać katalog i punkty według kategorii.');
+            return adminClient.importCatalog(WORKER_URL, getToken(), payload);
+        });
+    };
+
+    function odswiezPanelAdmina() {
+        byId('admin-open-btn').hidden = czyAdmin || !pointsLoaded;
+        byId('admin-open-btn').disabled = adminBusy || catalogBusy;
+        byId('admin-logged-view').hidden = !czyAdmin;
+        byId('admin-close-btn').disabled = adminBusy;
+        byId('admin-copy-btn').disabled = adminBusy;
+        byId('admin-publish-btn').disabled = adminBusy || adminRevision == null || !Object.keys(modyfikowaneElementy).length;
+        catalogButton.disabled = catalogBusy;
+        if (!catalogView.hidden) renderAdminCatalog();
+        if (czyAdmin) odswiezKoszykZmian();
+    }
+    byId('admin-open-btn').onclick = async () => {
+        if (!adminAllowed || !pointsLoaded || czyAdmin || adminBusy || catalogBusy) return;
+        adminBusy = true;
+        sayAdmin('Wczytywanie aktualnej wersji z bazy…');
+        odswiezPanelAdmina();
+        try {
+            const result = await adminClient.request(WORKER_URL, EVENT_NAME, getToken());
+            rawPoints = result.points;
+            adminRevision = result.revision;
+            loadDrafts();
+            czyAdmin = true;
+            map.closePopup();
+            applyDrafts();
+            sayAdmin('Tryb edycji aktywny. Zdjęcia z pliku lub schowka pozostają w pamięci tej karty do publikacji.');
+        } catch (error) { sayAdmin(error.message); }
+        finally { adminBusy = false; odswiezPanelAdmina(); }
+    };
+    byId('admin-close-btn').onclick = () => {
+        if (adminBusy) return;
+        czyAdmin = false;
+        adminRevision = null;
+        map.closePopup();
+        applyDrafts();
+        sayAdmin('');
+        odswiezPanelAdmina();
+    };
 
     const imageBounds = [[0, 0], [2048, 2048]];
     const cameraBounds = [[-300, -300], [2348, 2348]];
@@ -1017,15 +1052,39 @@
         document.getElementById("modal-img").src = url;
         document.getElementById("image-modal").style.display = "flex";
     };
-    window.zamknijZdjecie = () => { document.getElementById("image-modal").style.display = "none"; };
+    window.zamknijZdjecie = () => {
+        byId('image-modal').style.display = 'none';
+        byId('modal-img').removeAttribute('src');
+    };
+    function mountPrivateImage(element, key, onError) {
+        const controller = new AbortController();
+        let objectUrl = '';
+        element.hidden = true;
+        void adminClient.image(WORKER_URL, key, getToken(), controller.signal).then(blob => {
+            if (controller.signal.aborted) return;
+            objectUrl = URL.createObjectURL(blob);
+            element.src = objectUrl;
+            element.hidden = false;
+        }).catch(() => {
+            if (!controller.signal.aborted) onError?.();
+        });
+        return () => {
+            controller.abort();
+            if (!objectUrl) return;
+            if (byId('modal-img').getAttribute('src') === objectUrl) window.zamknijZdjecie();
+            element.hidden = true;
+            element.removeAttribute('src');
+            URL.revokeObjectURL(objectUrl);
+        };
+    }
 
     function stwórzIkonę(jestZebrana, jestZmodyfikowany, czyNieMam) {
         let kolor = jestZebrana ? "#00b894" : "#ff5252";
         if (isCukierki) {
             if (czyNieMam) {
-                kolor = "#6b7280"; 
+                kolor = "#6b7280";
             } else {
-                kolor = jestZebrana ? "#00b894" : "#ff5252"; 
+                kolor = jestZebrana ? "#00b894" : "#ff5252";
             }
         }
         if (jestZmodyfikowany) kolor = "#3b82f6";
@@ -1049,109 +1108,48 @@
         document.getElementById("total-count").innerText = wszystkieElementyDane.length;
     }
 
-    window.przelaczStanPunktu = async function(id, akcjaTyp) {
-        const strId = String(id);
-        const index = zebraneElementy.indexOf(strId);
-        let apiAkcja = "add";
-
-        if (akcjaTyp === 'niemam') {
-            statusNieMam[strId] = !statusNieMam[strId];
-            if (statusNieMam[strId] && index > -1) {
-                zebraneElementy.splice(index, 1);
-            }
-            localStorage.setItem(`chrabstwo_niemam_${EVENT_NAME}`, JSON.stringify(statusNieMam));
-            zapiszLokalne(zebraneElementy);
-        } else if (akcjaTyp === 'odwiedzony' || akcjaTyp === 'zebrane') {
-            statusNieMam[strId] = false;
-            localStorage.setItem(`chrabstwo_niemam_${EVENT_NAME}`, JSON.stringify(statusNieMam));
-            
-            if (index > -1) {
-                zebraneElementy.splice(index, 1);
-                apiAkcja = "remove";
-            } else {
-                zebraneElementy.push(strId);
-                apiAkcja = "add";
-            }
-            zapiszLokalne(zebraneElementy);
-        } else if (akcjaTyp === 'niezebrane') {
-            statusNieMam[strId] = false;
-            localStorage.setItem(`chrabstwo_niemam_${EVENT_NAME}`, JSON.stringify(statusNieMam));
-            
-            if (index > -1) {
-                zebraneElementy.splice(index, 1);
-                apiAkcja = "remove";
-            }
-            zapiszLokalne(zebraneElementy);
+    window.przelaczStanPunktu = function(id, action) {
+        const key = String(id);
+        const items = new Set(zebraneElementy);
+        const missing = { ...statusNieMam };
+        if (action === 'niemam') {
+            if (missing[key]) delete missing[key];
+            else { missing[key] = true; items.delete(key); }
+        } else {
+            delete missing[key];
+            if (items.has(key) || action === 'niezebrane') items.delete(key);
+            else items.add(key);
         }
-
-        aktualizujLicznik();
-        odswiezMarkeryNaMapie();
-        map.closePopup();
-
-        // 1. Zawsze zapisujemy lokalnie w przeglądarce
-        zapiszLokalne(zebraneElementy);
-
-        const indicator = document.getElementById("cloud-status-indicator");
-
-        // KLUCZOWY WARUNEK: Jeśli jesteśmy w stanie konfliktu/offline, NIE WYSYŁAMY nic do chmury!
-        // Użytkownik musi najpierw ręcznie zdecydować (Wyślij / Pobierz).
-        if (czyJestKonflikt) {
-            indicator.style.color = "#f59e0b";
-            indicator.innerHTML = `⚠️ Konflikt / Niezsynchronizowane<br><span style="color:#64748b; font-size:10px;">Zapisano lokalnie (Kliknij)</span>`;
-            return;
-        }
-
-        // 2. Jeśli nie ma konfliktu, wysyłamy normalnie do chmury
-        indicator.innerHTML = '<span class="loading-dots"><span></span><span></span><span></span></span>';
-
-        try {
-            const nowIso = new Date().toISOString();
-            const response = await fetch(`${WORKER_URL}/members/event/${EVENT_NAME}/write`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ 
-                    discordId: discordUserId, 
-                    itemId: strId, 
-                    actionType: apiAkcja, 
-                    items: zebraneElementy,
-                    niemam: statusNieMam, 
-                    updatedAt: nowIso 
-                })
-            });
-
-            if (response.ok) {
-                localStorage.setItem(localMetaKey, nowIso);
-                setTimeout(() => {
-                    aktualizujStatusChmury(true, new Date(nowIso));
-                }, 800);
-            } else {
-                throw new Error("Błąd zapisu w chmurze");
-            }
-        } catch(e) {
-            czyJestKonflikt = true;
-            setTimeout(() => {
-                aktualizujStatusChmury(false, null, "Tryb offline");
-            }, 800);
-        }
+        progress.update({ items: [...items], niemam: missing });
+        odswiezMarkeryNaMapie(); map.closePopup();
     };
 
+    const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+    const safeImage = value => adminClient.safeImage(value);
+    const keyOf = (point, index) => String(point.id ?? (index + 1));
+    const positiveId = value => Number.isSafeInteger(Number(value)) && /^[1-9]\d*$/.test(String(value));
+    let renderedKeys = new WeakMap();
     function odswiezMarkeryNaMapie() {
         warstwyMarkerow.forEach(m => map.removeLayer(m));
         warstwyMarkerow = [];
 
         wszystkieElementyDane.forEach((item, index) => {
-            const idVal = item.id || (index + 1);
-            const strId = String(idVal);
+            const idVal = item.id ?? (index + 1);
+            const strId = positiveId(idVal) ? String(idVal) : '';
+            const draftKey = renderedKeys.get(item);
             const jestZebrana = zebraneElementy.includes(strId);
             const czyNieMam = !!statusNieMam[strId];
-            const jestZmodyfikowany = !!modyfikowaneElementy[strId];
+            const jestZmodyfikowany = czyAdmin && !!modyfikowaneElementy[draftKey];
 
             if (ukryjZebrane && (jestZebrana || czyNieMam)) return;
 
-            const marker = L.marker([item.y, item.x], { icon: stwórzIkonę(jestZebrana, jestZmodyfikowany, czyNieMam) });
-            
+            const storyStyle = isStory ? window.storyMarkerStyle(item.type) : null;
+            const icon = isStory ? L.divIcon({ className: 'custom-vector-icon', html: storyStyle.svg, iconSize: [38,38], iconAnchor: [19,19], popupAnchor: [0,-19] }) : stwórzIkonę(jestZebrana, jestZmodyfikowany, czyNieMam);
+            const marker = L.marker([item.y, item.x], { icon });
+            marker.chrabstwoItem = item;
+
             let przyciskiHtml = '';
-            if (isCukierki) {
+            if (isStory || !strId) { przyciskiHtml = ""; } else if (isCukierki) {
                 if (czyNieMam) {
                     przyciskiHtml = `
                         <button class="collected-btn" onclick="przelaczStanPunktu('${strId}', 'odwiedzony')">✓ Odwiedzony NPC</button>
@@ -1174,135 +1172,355 @@
                 przyciskiHtml = `<button class="${btnClass}" onclick="przelaczStanPunktu('${strId}', 'zebrane')">${btnText}</button>`;
             }
 
-            const imgHtml = item.img ? `<img src="${item.img}" class="popup-img" onclick="pokazZdjecie('${item.img}')" onerror="this.style.display='none'">` : '';
-            const descHtml = item.desc ? `<div style="font-size:11px; color:#cbd5e1; margin-bottom:6px;">${item.desc}</div>` : '';
+            const draftUrl = czyAdmin && !staleDraft(draftKey) && draftFiles.get(draftKey)?.url;
+            const privateKey = !draftUrl && (typeof item.imageKey === 'string' ? item.imageKey : '');
+            const imgUrl = draftUrl || (!privateKey && safeImage(item.img));
+            const imgHtml = imgUrl || privateKey ? `<img ${imgUrl ? `src="${esc(imgUrl)}"` : 'hidden'} class="popup-img" referrerpolicy="no-referrer" onclick="pokazZdjecie(this.src)" onerror="this.hidden=true" alt="Zdjęcie punktu">` : '';
+            const descHtml = item.desc ? `<div style="font-size:11px; color:#cbd5e1; margin-bottom:6px;">${esc(item.desc)}</div>` : '';
 
             const popupContent = `
                 <div class="popup-box">
-                    <b style="font-size: 13px; color: #f8fafc;">Punkt #${idVal}</b><br>
-                    <div style="font-size: 11px; color: #94a3b8; margin: 2px 0 6px 0;">Y: <b>${item.y}</b>, X: <b>${item.x}</b></div>
+                    <b style="font-size: 13px; color: #f8fafc;">${storyStyle ? esc(storyStyle.nazwa) : `Punkt #${esc(idVal)}`}</b><br>
+                    <div style="font-size: 11px; color: #94a3b8; margin: 2px 0 6px 0;">Y: <b>${esc(item.y)}</b>, X: <b>${esc(item.x)}</b></div>
                     ${descHtml}
                     ${imgHtml}
                     ${przyciskiHtml}
                 </div>
             `;
-            marker.bindPopup(popupContent);
+            const popupContainer = document.createElement('div');
+            popupContainer.innerHTML = popupContent;
+            if (privateKey) {
+                const photo = popupContainer.querySelector('.popup-img');
+                let releasePhoto;
+                photo.onload = () => marker.getPopup()?.update();
+                marker.on('popupopen', () => { releasePhoto = mountPrivateImage(photo, privateKey); });
+                marker.on('popupclose', () => { releasePhoto?.(); releasePhoto = null; });
+            }
+            marker.bindPopup(popupContainer.firstElementChild, { maxHeight: Math.min(440, window.innerHeight - 70) });
             marker.addTo(map);
             warstwyMarkerow.push(marker);
         });
         aktualizujLicznik();
     }
 
-    function uruchomMapę() {
-        fetch(JSON_FILE)
-            .then(res => res.json())
-            .then(data => {
-                wszystkieElementyDane = data.map(item => {
-                    const idStr = String(item.id || '');
-                    return modyfikowaneElementy[idStr] ? { ...item, ...modyfikowaneElementy[idStr] } : item;
-                });
-                odswiezMarkeryNaMapie();
-            })
-            .catch(err => console.log('Błąd ładowania JSON:', err));
+    let rawPoints = [];
+    const samePoint = (a, b) => {
+        if (a === b) return true;
+        if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+        const keys = Object.keys(a);
+        return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) && samePoint(a[key], b[key]));
+    };
+    const basePoint = key => rawPoints.find((point, index) => keyOf(point, index) === key) ?? null;
+    const staleDraft = key => !Object.hasOwn(basePointsForDrafts, key) || !samePoint(basePointsForDrafts[key], basePoint(key));
+    function loadDrafts() {
+        if (draftsLoaded) return;
+        try {
+            const current = localStorage.getItem(localModKey);
+            const saved = JSON.parse(current ?? 'null');
+            const drafts = saved?.drafts ?? (!current && legacyModKey ? JSON.parse(localStorage.getItem(legacyModKey) ?? '{}') : {});
+            for (const [key, value] of Object.entries(drafts)) {
+                if (positiveId(key) && value && Number.isFinite(value.y) && Number.isFinite(value.x)) modyfikowaneElementy[key] = value;
+            }
+            if (saved?.base && typeof saved.base === 'object') Object.assign(basePointsForDrafts, saved.base);
+            missingFiles = new Set((Array.isArray(saved?.files) ? saved.files : []).filter(key => Object.hasOwn(modyfikowaneElementy, key)));
+        } catch { /* Invalid local drafts are not applied. */ }
+        draftsLoaded = true;
+    }
+    function persistDrafts() {
+        try {
+            localStorage.setItem(localModKey, JSON.stringify({ drafts: modyfikowaneElementy, base: basePointsForDrafts, files: [...missingFiles] }));
+        } catch { sayAdmin('Nie można zapisać szkiców na urządzeniu. Są dostępne tylko w tej karcie.'); }
+    }
+    function releaseFile(key) {
+        const previous = draftFiles.get(key);
+        if (previous) URL.revokeObjectURL(previous.url);
+        draftFiles.delete(key);
+        missingFiles.delete(key);
+    }
+    function applyDrafts() {
+        const known = new Set();
+        renderedKeys = new WeakMap();
+        wszystkieElementyDane = rawPoints.map((item, index) => {
+            const key = keyOf(item, index);
+            known.add(key);
+            const point = { ...item, ...(czyAdmin && !staleDraft(key) ? modyfikowaneElementy[key] : {}) };
+            renderedKeys.set(point, key);
+            return point;
+        });
+        if (czyAdmin) for (const [key, point] of Object.entries(modyfikowaneElementy)) {
+            if (!known.has(key) && !staleDraft(key)) {
+                const rendered = { ...point };
+                wszystkieElementyDane.push(rendered);
+                renderedKeys.set(rendered, key);
+            }
+        }
+        odswiezMarkeryNaMapie();
+        tell(!category || wszystkieElementyDane.length ? '' : `${category.title} · punkty wkrótce`);
+    }
+    async function uruchomMapę() {
+        retry.disabled = true;
+        try {
+            rawPoints = (await adminClient.points(WORKER_URL, EVENT_NAME, getToken())).points;
+        } catch { showMapError(() => void uruchomMapę()); return; }
+        finally { retry.disabled = false; spinner.style.display = 'none'; }
+        pointsLoaded = true;
+        mapError.hidden = true;
+        applyDrafts();
+        odswiezPanelAdmina();
     }
 
     function odswiezKoszykZmian() {
-        const cartEl = document.getElementById("cart-items");
+        const cart = byId('cart-items');
+        cart.replaceChildren();
         const keys = Object.keys(modyfikowaneElementy);
-        if (keys.length === 0) {
-            cartEl.innerHTML = 'Brak lokalnych zmian.';
-            return;
+        if (!keys.length) { cart.textContent = 'Brak lokalnych zmian.'; return; }
+        for (const key of keys) {
+            const item = document.createElement('div');
+            item.className = 'change-item';
+            const label = document.createElement('span');
+            const status = staleDraft(key) ? ' · nieaktualny szkic' : missingFiles.has(key) && !draftFiles.has(key) ? ' · dodaj zdjęcie ponownie' : draftFiles.has(key) ? ' · zdjęcie w pamięci' : '';
+            label.textContent = `ID: ${key}${modyfikowaneElementy[key].isEdit ? ' (edytowane)' : ''}${status}`;
+            const remove = document.createElement('button');
+            remove.textContent = 'Usuń';
+            remove.style.cssText = 'background:#ef4444; width:auto; padding:2px 6px; font-size:10px;';
+            remove.disabled = adminBusy;
+            remove.onclick = () => {
+                if (adminBusy) return;
+                if (staleDraft(key) && !confirm('Usunąć nieaktualny szkic? Opis: ' + (modyfikowaneElementy[key].desc || '—'))) return;
+                delete modyfikowaneElementy[key];
+                delete basePointsForDrafts[key];
+                releaseFile(key);
+                persistDrafts();
+                applyDrafts();
+                odswiezPanelAdmina();
+            };
+            item.append(label, remove);
+            cart.append(item);
         }
-        let html = '';
-        keys.forEach(k => {
-            const isEdytowany = modyfikowaneElementy[k].isEdit ? "(edytowane)" : "";
-            html += `<div class="change-item"><span>ID: ${k} ${isEdytowany}</span><button onclick="usunZmianę('${k}')" style="background:#ef4444; width:auto; padding:2px 6px; font-size:10px;">Usuń</button></div>`;
-        });
-        cartEl.innerHTML = html;
     }
-
-    window.usunZmianę = function(id) {
-        delete modyfikowaneElementy[id];
-        localStorage.setItem(localModKey, JSON.stringify(modyfikowaneElementy));
-        odswiezKoszykZmian();
-        location.reload();
+    const pointsToSave = () => wszystkieElementyDane.map(({ isEdit, imageKey, ...point }) => imageKey ? { ...point, imageKey } : point);
+    function conflictWithDrafts() {
+        return Object.keys(modyfikowaneElementy).filter(staleDraft);
+    }
+    function pendingImageBytes(exceptKey) {
+        return [...draftFiles].reduce((sum, [key, file]) => key === exceptKey ? sum : sum + file.blob.size, 0);
+    }
+    byId('admin-copy-btn').onclick = async () => {
+        const stale = conflictWithDrafts();
+        if (stale.length) { sayAdmin(`JSON nie zawiera nieaktualnych szkiców: ${stale.join(', ')}. Usuń je i nanieś zmiany na aktualną wersję.`); return; }
+        try {
+            await navigator.clipboard.writeText(JSON.stringify(pointsToSave(), null, 2));
+            sayAdmin(missingFiles.size ? 'Skopiowano JSON bez nowych plików zdjęć. Aby je zapisać, użyj „Zapisz zmiany”.' : 'Skopiowano całą tablicę JSON.');
+        } catch { sayAdmin('Nie udało się skopiować JSON do schowka.'); }
     };
-
-    window.kopiujCaloscJson = function() {
-        const jsonString = JSON.stringify(wszystkieElementyDane, null, 2);
-        navigator.clipboard.writeText(jsonString).then(() => {
-            alert("Skopiowano całą tablicę JSON do schowka!");
-        });
-    };
-
-    window.zapiszZmianęAdmin = function(y, x, targetId, isExisting) {
-        const idInput = document.getElementById('admin-item-id');
-        const imgInput = document.getElementById('admin-img-url');
-
-        const idVal = idInput ? idInput.value.trim() : targetId;
-        const imgVal = imgInput ? imgInput.value.trim() : "";
-
-        const existingObj = wszystkieElementyDane.find(i => String(i.id) === String(idVal)) || {};
-        const obj = { id: parseInt(idVal), y: y, x: x };
-        if (existingObj.desc) obj.desc = existingObj.desc;
-        if (imgVal) obj.img = imgVal;
-
-        const existingIdx = wszystkieElementyDane.findIndex(i => String(i.id) === String(idVal));
-        if (existingIdx > -1) {
-            wszystkieElementyDane[existingIdx] = obj;
-        } else {
-            wszystkieElementyDane.push(obj);
-        }
-
-        modyfikowaneElementy[idVal] = { ...obj, isEdit: isExisting };
-        localStorage.setItem(localModKey, JSON.stringify(modyfikowaneElementy));
-
-        odswiezKoszykZmian();
-        odswiezMarkeryNaMapie();
+    byId('admin-publish-btn').onclick = async () => {
+        if (!czyAdmin || adminRevision == null || adminBusy || !Object.keys(modyfikowaneElementy).length) return;
+        const stale = conflictWithDrafts();
+        if (stale.length) { sayAdmin(`Punkty ${stale.join(', ')} zmieniły się lub pochodzą ze starego edytora. Usuń oznaczone szkice i nanieś zmiany na aktualną wersję.`); return; }
+        const lost = [...missingFiles].filter(key => !draftFiles.has(key));
+        if (lost.length) { sayAdmin(`Dodaj ponownie zdjęcia do punktów ${lost.join(', ')} albo zapisz ich edycję bez pliku.`); return; }
+        if (pendingImageBytes() > adminClient.maxBatch) { sayAdmin('Łączny rozmiar zdjęć przekracza 4 MiB.'); return; }
+        if (draftFiles.size > adminClient.maxFiles) { sayAdmin('Zapisz maksymalnie 20 zdjęć naraz.'); return; }
+        if (!confirm(`Zapisać punkty kategorii „${category.title}” oraz nowe zdjęcia (${draftFiles.size}) w prywatnej bazie?`)) return;
+        adminBusy = true;
         map.closePopup();
+        odswiezPanelAdmina();
+        sayAdmin('Zapisywanie punktów i zdjęć…');
+        try {
+            const points = pointsToSave();
+            const images = await Promise.all(wszystkieElementyDane.flatMap((point, index) => {
+                const uploaded = draftFiles.get(renderedKeys.get(point));
+                return uploaded ? [adminClient.encode(keyOf(point, index), uploaded.blob)] : [];
+            }));
+            const result = await adminClient.request(WORKER_URL, EVENT_NAME, getToken(), { revision: adminRevision, points, images });
+            rawPoints = result.points;
+            adminRevision = null; // The next edit session fetches the latest version.
+            for (const key of draftFiles.keys()) releaseFile(key);
+            modyfikowaneElementy = Object.create(null);
+            basePointsForDrafts = Object.create(null);
+            missingFiles.clear();
+            persistDrafts();
+            czyAdmin = false;
+            applyDrafts();
+            sayAdmin('Zapisano punkty i zdjęcia w prywatnej bazie.');
+        } catch (error) {
+            adminRevision = null;
+            czyAdmin = false;
+            applyDrafts();
+            sayAdmin(`${error.message} Szkice zachowano w karcie. Otwórz panel ponownie przed kolejną próbą.`);
+        } finally { adminBusy = false; odswiezPanelAdmina(); }
     };
+    window.addEventListener('beforeunload', event => {
+        if (!draftFiles.size && !imageEditor?.blob && !adminBusy && !catalogBusy) return;
+        event.preventDefault();
+        event.returnValue = '';
+    });
+
+    function saveDraft(y, x, targetId, isExisting) {
+        if (!czyAdmin || adminBusy || !imageEditor || imageEditor.loading) return;
+        const { root, blob, keepFile, url, tell } = imageEditor;
+        const id = String(isExisting ? targetId : root.querySelector('#admin-item-id')?.value ?? targetId);
+        if (!positiveId(id) || (!isExisting && (basePoint(id) || Object.hasOwn(modyfikowaneElementy, id)))) {
+            alert('Użyj wolnego, dodatniego numeru punktu.'); return;
+        }
+        if (staleDraft(id) && Object.hasOwn(modyfikowaneElementy, id)) {
+            imageEditor.tell('Usuń oznaczony nieaktualny szkic z koszyka przed ponowną edycją tego punktu.'); return;
+        }
+        const obj = { y, x };
+        if (!isStory) obj.id = Number(id);
+        else obj.type = root.querySelector('#admin-type').value;
+        const existingFile = draftFiles.get(id);
+        const img = url.value.trim();
+        if (!blob && img && !safeImage(img)) { tell('Podaj poprawny adres zdjęcia (HTTP/HTTPS).'); return; }
+        if (blob && pendingImageBytes(id) + blob.size > adminClient.maxBatch) { tell('Łączny rozmiar zdjęć w koszyku nie może przekroczyć 4 MiB.'); return; }
+        if (blob && !draftFiles.has(String(id)) && draftFiles.size >= adminClient.maxFiles) { tell('W koszyku może być maksymalnie 20 zdjęć.'); return; }
+        obj.desc = root.querySelector('#admin-desc').value.trim();
+        obj.imageKey = !blob && !keepFile ? imageEditor.imageKey : '';
+        obj.img = blob || obj.imageKey ? '' : img;
+        if (blob) {
+            releaseFile(id);
+            draftFiles.set(id, { blob, url: URL.createObjectURL(blob) });
+            missingFiles.add(id);
+        } else if (!keepFile || !existingFile) releaseFile(id);
+        if (!Object.hasOwn(basePointsForDrafts, id)) basePointsForDrafts[id] = basePoint(id);
+        modyfikowaneElementy[id] = { ...obj, isEdit: isExisting };
+        persistDrafts();
+        map.closePopup();
+        applyDrafts();
+        odswiezPanelAdmina();
+    }
+    const storyTypes = ['dom_rodzinny','chatka_chilliad','dom_prokuratora','willard','officer','szeryf','szkola','budynek_szeryfa','kilof','pracownik','noz','kasyno','magazyn','klub_4music','cmentarz'];
+    function pointFields(item = {}) {
+        const type = isStory ? `<label for="admin-type">Typ punktu</label><select id="admin-type">${storyTypes.map(t => `<option value="${t}" ${item.type === t ? 'selected' : ''}>${esc(window.storyMarkerStyle(t).nazwa)}</option>`).join('')}</select>` : '';
+        return `${type}<label for="admin-desc">Opis (opcjonalnie)</label><textarea id="admin-desc" rows="2">${esc(item.desc)}</textarea>
+            <div class="admin-image-fields">
+                <label for="admin-img-url">Link do zdjęcia (opcjonalnie)</label>
+                <input type="text" inputmode="url" id="admin-img-url" value="${esc(item.imageKey ? '' : item.img)}" placeholder="https://…" autocomplete="off">
+                <label for="admin-img-file">Albo wklej obraz (Ctrl+V) w tym oknie lub wybierz plik</label>
+                <input type="file" id="admin-img-file" accept="${adminClient.imageTypes.join(',')}">
+                <img class="popup-img admin-preview" alt="Podgląd zdjęcia" referrerpolicy="no-referrer" hidden>
+                <button class="admin-image-clear" type="button" hidden>Usuń zdjęcie z punktu</button>
+                <div class="admin-image-feedback" role="status" aria-live="polite"></div>
+            </div>`;
+    }
+    let imageEditor = null;
+    function setupEditor(root, key, save, item) {
+        const url = root.querySelector('#admin-img-url');
+        const file = root.querySelector('#admin-img-file');
+        const preview = root.querySelector('.admin-preview');
+        const clear = root.querySelector('.admin-image-clear');
+        const feedback = root.querySelector('.admin-image-feedback');
+        const submit = root.querySelector('.admin-save-point');
+        let objectUrl = '', revision = 0, releasePreview, mountedKey = '';
+        const existingFile = draftFiles.get(key);
+        const editor = { root, url, blob: null, imageKey: item?.imageKey || '', keepFile: !!existingFile, loading: false, tell: text => { feedback.textContent = text; }, dispose };
+        function dropSelection() {
+            revision++;
+            if (objectUrl) URL.revokeObjectURL(objectUrl);
+            objectUrl = '';
+            editor.blob = null;
+            editor.loading = false;
+            submit.disabled = false;
+        }
+        function dispose() { dropSelection(); releasePreview?.(); }
+        function refreshImage() {
+            const source = objectUrl || (editor.keepFile && existingFile?.url) || safeImage(url.value.trim());
+            const imageKey = !source && editor.imageKey;
+            clear.hidden = !(source || imageKey || url.value || missingFiles.has(key));
+            if (imageKey && imageKey === mountedKey) return;
+            releasePreview?.();
+            releasePreview = null;
+            mountedKey = imageKey || '';
+            preview.hidden = !source;
+            if (source) preview.src = source;
+            else preview.removeAttribute('src');
+            if (imageKey) releasePreview = mountPrivateImage(preview, imageKey, () => editor.tell('Nie udało się wczytać prywatnego podglądu.'));
+        }
+        async function selectImage(selected) {
+            if (!selected || editor !== imageEditor || adminBusy) return;
+            const request = ++revision;
+            editor.loading = true;
+            submit.disabled = true;
+            editor.tell('Sprawdzanie obrazu…');
+            try {
+                const blob = await adminClient.checkFile(selected);
+                if (request !== revision || editor !== imageEditor) return;
+                if (pendingImageBytes(key) + blob.size > adminClient.maxBatch) throw new Error('Łączny limit zdjęć w koszyku to 4 MiB.');
+                if (objectUrl) URL.revokeObjectURL(objectUrl);
+                objectUrl = URL.createObjectURL(blob);
+                editor.blob = blob;
+                editor.keepFile = false;
+                refreshImage();
+                editor.tell('Podgląd nowego pliku · obraz zostanie wysłany przy zapisie zmian.');
+            } catch (error) { if (request === revision && editor === imageEditor) editor.tell(error.message); }
+            finally {
+                if (request === revision && editor === imageEditor) { editor.loading = false; submit.disabled = false; }
+            }
+        }
+        url.oninput = () => {
+            dropSelection();
+            file.value = '';
+            editor.keepFile = false;
+            editor.imageKey = '';
+            editor.tell(url.value.trim() && !safeImage(url.value.trim()) ? 'Podaj poprawny adres zdjęcia (HTTP/HTTPS).' : '');
+            refreshImage();
+        };
+        url.addEventListener('mousedown', event => event.stopPropagation());
+        file.onchange = () => { const selected = file.files?.[0]; file.value = ''; void selectImage(selected); };
+        clear.onclick = () => { url.value = ''; url.oninput(); };
+        preview.onerror = () => { preview.hidden = true; editor.tell('Nie udało się wyświetlić podglądu. Sprawdź, czy link prowadzi do obrazu.'); };
+        editor.paste = event => {
+            const transfer = event.clipboardData;
+            const selected = [...(transfer?.items || [])].find(entry => entry.kind === 'file' && entry.type.startsWith('image/'))?.getAsFile() || [...(transfer?.files || [])].find(entry => entry.type.startsWith('image/'));
+            if (!selected) return;
+            event.preventDefault();
+            void selectImage(selected);
+        };
+        if (imageEditor) imageEditor.dispose();
+        imageEditor = editor;
+        submit.onclick = save;
+        if (missingFiles.has(key) && !existingFile) editor.tell('Plik szkicu nie jest już w pamięci. Dodaj go ponownie lub zapisz edycję bez pliku.');
+        refreshImage();
+    }
+    document.addEventListener('paste', event => {
+        if (czyAdmin && imageEditor?.root.isConnected) imageEditor.paste(event);
+    });
 
     const originalOdswiezMarkery = odswiezMarkeryNaMapie;
     odswiezMarkeryNaMapie = function() {
         originalOdswiezMarkery();
         if (!czyAdmin) return;
 
-        warstwyMarkerow.forEach((marker, idx) => {
-            const item = wszystkieElementyDane[idx];
-            if (!item) return;
-            const strId = String(item.id || (idx + 1));
-
-            marker.on('click', function() {
-                if (!czyAdmin) return;
-                setTimeout(() => {
-                    const popupEl = document.querySelector('.leaflet-popup-content');
-                    if (!popupEl) return;
-                    
-                    if (!document.getElementById('admin-edit-section')) {
-                        const editDiv = document.createElement('div');
-                        editDiv.id = 'admin-edit-section';
-                        editDiv.style.cssText = "border-top:1px solid #2a2e3d; margin-top:8px; padding-top:8px;";
-                        editDiv.innerHTML = `
-                            <div style="font-size:10px; color:#3b82f6; font-weight:bold; margin-bottom:4px;">TRYB ADMINA: EDYCJA</div>
-                            <label style="font-size: 10px; color: #cbd5e1;">URL obrazka (Imgur):</label>
-                            <input type="text" id="popup-img-url" value="${item.img || ''}" placeholder="https://i.imgur.com/..." style="width:100%; box-sizing:border-box; padding:5px; background:#141720; border:1px solid #2a2e3d; color:white; border-radius:4px; font-size:11px; margin-bottom:6px;">
-                            <button onclick="zapiszZmianęAdmin(${item.y}, ${item.x}, '${strId}', true)" style="width:100%; padding:6px; background:#3b82f6; border:none; color:white; font-weight:bold; border-radius:4px; cursor:pointer; font-size:11px;">Zaktualizuj Imgur</button>
-                        `;
-                        popupEl.querySelector('.popup-box').appendChild(editDiv);
-                    }
-                }, 50);
+        for (const marker of warstwyMarkerow) {
+            const item = marker.chrabstwoItem;
+            const key = renderedKeys.get(item);
+            if (!positiveId(key)) continue;
+            marker.on('popupopen', event => {
+                if (!czyAdmin || adminBusy) return;
+                const popup = event.popup.getElement()?.querySelector('.popup-box');
+                if (!popup) return;
+                const edit = document.createElement('div');
+                edit.className = 'admin-point-edit';
+                edit.style.cssText = 'border-top:1px solid #2a2e3d; margin-top:8px; padding-top:8px;';
+                edit.innerHTML = `<div style="font-size:10px; color:#3b82f6; font-weight:bold; margin-bottom:4px;">TRYB ADMINA: EDYCJA</div>
+                    ${pointFields(item)}<button class="admin-save-point" type="button">Zapisz edycję</button>`;
+                popup.append(edit);
+                setupEditor(edit, key, () => saveDraft(item.y, item.x, key, true), item);
+                event.popup.update();
             });
-        });
+        }
     };
 
     map.on('click', function(e) {
-        if (!czyAdmin) return;
-        if (e.originalEvent.target.closest('.leaflet-marker-icon')) return;
+        if (!czyAdmin || adminBusy) return;
+        if (e.originalEvent.target.closest('.leaflet-marker-icon, .leaflet-popup')) return;
 
         const y = Math.round(e.latlng.lat);
         const x = Math.round(e.latlng.lng);
-        const autoId = wszystkieElementyDane.length > 0 ? Math.max(...wszystkieElementyDane.map(i => i.id || 0)) + 1 : 1;
+        const keys = [...rawPoints.map(keyOf), ...Object.keys(modyfikowaneElementy)].filter(positiveId).map(Number);
+        const autoId = Math.max(0, ...keys) + 1;
 
+        map.closePopup();
         if (tymczasowyCelownik) map.removeLayer(tymczasowyCelownik);
         tymczasowyCelownik = L.marker([e.latlng.lat, e.latlng.lng], {
             icon: L.divIcon({ className: 'admin-crosshair', html: '<div style="font-size:26px; color:#ff5252; text-align:center;">✕</div>', iconSize: [24,24], iconAnchor: [12,12] }),
@@ -1312,21 +1530,40 @@
         const popupContent = `
             <div class="popup-box">
                 <div style="font-size: 11px; color: #94a3b8; margin-bottom: 4px;">Współrzędne: Y: <b>${y}</b>, X: <b>${x}</b></div>
-                <label style="font-size: 11px; color: #cbd5e1;">ID punktu (Auto):</label>
-                <input type="number" id="admin-item-id" value="${autoId}">
-                <label style="font-size: 11px; color: #cbd5e1;">URL obrazka (Imgur, opcjonalnie):</label>
-                <input type="text" id="admin-img-url" placeholder="https://i.imgur.com/...">
-                <button onclick="zapiszZmianęAdmin(${y}, ${x}, ${autoId}, false)">Dodaj punkt</button>
+                ${isStory ? '' : `<label for="admin-item-id">ID punktu (auto):</label><input type="number" min="1" id="admin-item-id" value="${autoId}">`}
+                ${pointFields()}
+                <button class="admin-save-point" type="button">Dodaj punkt</button>
             </div>
         `;
-        L.popup().setLatLng(e.latlng).setContent(popupContent).openOn(map);
+        const popup = L.popup({ maxHeight: Math.min(440, window.innerHeight - 70) }).setLatLng(e.latlng).setContent(popupContent).openOn(map);
+        setupEditor(popup.getElement().querySelector('.popup-box'), String(autoId), () => saveDraft(y, x, autoId, false));
     });
 
     map.on('popupclose', () => {
+        if (imageEditor) {
+            imageEditor.dispose();
+            if (imageEditor.root.classList.contains('admin-point-edit')) imageEditor.root.remove();
+            imageEditor = null;
+        }
         if (tymczasowyCelownik) { map.removeLayer(tymczasowyCelownik); tymczasowyCelownik = null; }
     });
 
-    sprawdzSynchronizacje();
+    if (!catalog) showMapError(() => location.reload());
+    else if (!category) spinner.style.display = 'none';
+    else {
+        void uruchomMapę();
+        if (progress) {
+            const state = progress.current();
+            zebraneElementy = [...state.items];
+            statusNieMam = { ...state.niemam };
+            void Promise.resolve().then(() => progress.init()).catch(() => {
+                indicator.textContent = '⚠ Brak synchronizacji · kliknij, aby ponowić';
+            }).then(() => {
+                try { refreshImport(); } catch { importBtn.hidden = true; }
+                if (pointsLoaded && JSON.stringify([state.items, state.niemam]) !== JSON.stringify([zebraneElementy, statusNieMam])) odswiezMarkeryNaMapie();
+            });
+        }
+    }
 </script>
 
 </body>

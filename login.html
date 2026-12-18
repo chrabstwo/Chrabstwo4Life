@@ -35,10 +35,10 @@
             border: 1px solid #2a2e3d;
             width: 400px;
         }
-        .login-box h3 { 
-            margin: 0 0 20px 0; 
-            font-size: 16px; 
-            color: #e2e8f0; 
+        .login-box h3 {
+            margin: 0 0 20px 0;
+            font-size: 16px;
+            color: #e2e8f0;
             font-weight: 500;
             text-align: center;
             line-height: 1.4;
@@ -160,7 +160,7 @@
 <div id="login-overlay">
     <div id="login-box-wrapper" class="login-box">
         <h3>Zaloguj się przez Discord, aby uzyskać dostęp do mapy organizacji</h3>
-        
+
         <label class="checkbox-container">
             <input type="checkbox" id="org-checkbox">
             <span>Oświadczam, że jestem członkiem organizacji Chrabstwo i używam mapy wyłącznie do wspólnych poszukiwań dyń wewnątrz organizacji.</span>
@@ -189,9 +189,9 @@
 </div>
 
 <script>
-    const CLIENT_ID = "706161537852768296"; 
-    const REDIRECT_URI = window.location.origin + window.location.pathname; 
-    const WORKER_URL = "https://patient-star-01ba.frebcraft17.workers.dev"; 
+    const CLIENT_ID = "706161537852768296";
+    const REDIRECT_URI = window.location.origin + window.location.pathname;
+    const WORKER_URL = "https://patient-star-01ba.frebcraft17.workers.dev";
 
     const loginBox = document.getElementById("login-box-wrapper");
     const loader = document.getElementById("loader-wrapper");
@@ -206,105 +206,79 @@
         btn.disabled = !this.checked;
     });
 
+    const loginMessage = sessionStorage.getItem('chrabstwo_login_message');
+    if (loginMessage) {
+        sessionStorage.removeItem('chrabstwo_login_message');
+        pokazBladLogowania(loginMessage);
+    }
+    const requestedCategory = new URLSearchParams(location.search).get("event");
+    if (requestedCategory) sessionStorage.setItem("chrabstwo_return_event", requestedCategory);
+
     const fragment = new URLSearchParams(window.location.hash.substring(1));
     const accessToken = fragment.get("access_token");
+    const stateKey = 'chrabstwo_discord_oauth_state';
+    const tokenOptions = token => ({ headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', credentials: 'omit', redirect: 'error' });
 
     if (accessToken) {
-        pokażLoader("Pobieranie danych użytkownika z Discorda...");
-        
-        fetch("https://discord.com/api/users/@me", {
-            headers: { authorization: `Bearer ${accessToken}` }
-        })
-        .then(res => res.json())
-        .then(user => {
-            if (!user.id) throw new Error("Nie udało się pobrać ID użytkownika.");
-            
-            localStorage.setItem("discord_user_id", user.id);
-            localStorage.setItem("discord_access_token", accessToken);
-            
-            window.history.replaceState({}, document.title, window.location.pathname);
-            
-            zweryfikujIWejdz(user.id);
-        })
-        .catch(err => {
-            pokazBladLogowania("Błąd autoryzacji Discord: " + err.message);
-        });
+        window.history.replaceState({}, document.title, window.location.pathname);
+        const expected = sessionStorage.getItem(stateKey);
+        sessionStorage.removeItem(stateKey);
+        if (!expected || fragment.get('state') !== expected) {
+            pokazBladLogowania('Nie udało się potwierdzić logowania Discord. Zaloguj się ponownie.');
+        } else {
+            pokażLoader('Pobieranie danych użytkownika z Discorda...');
+            zweryfikujIWejdz(accessToken);
+        }
     } else {
-        const savedUserId = localStorage.getItem("discord_user_id");
-        
-        if (savedUserId) {
-            pokażLoader("Sprawdzanie uprawnień w bazie organizacji...");
-            zweryfikujIWejdz(savedUserId);
+        const savedToken = localStorage.getItem('discord_access_token');
+        if (savedToken) {
+            pokażLoader('Sprawdzanie uprawnień w bazie organizacji...');
+            zweryfikujIWejdz(savedToken);
         }
     }
 
     btn.addEventListener("click", function() {
         if (!checkbox.checked) return;
-        
+
         btn.disabled = true;
         btnContent.style.display = "none";
         btnLoader.style.display = "flex";
 
         setTimeout(() => {
-            const discordAuthUrl = `https://discord.com/api/oauth2/authorize?client_id=${CLIENT_ID}&redirect_uri=${encodeURIComponent(REDIRECT_URI)}&response_type=token&scope=identify`;
+            const state = Array.from(crypto.getRandomValues(new Uint8Array(24)), n => n.toString(16).padStart(2, '0')).join('');
+            sessionStorage.setItem(stateKey, state);
+            const discordAuthUrl = `https://discord.com/api/oauth2/authorize?client_id=${CLIENT_ID}&redirect_uri=${encodeURIComponent(REDIRECT_URI)}&response_type=token&scope=identify&state=${state}`;
             window.location.href = discordAuthUrl;
         }, 300);
     });
 
-    // Automatyczna migracja z cookies / localStorage do chmury, jeśli chmura jest pusta
-    async function synchronizujPustaChmureW3Tle(userId) {
-        const eventyDoSprawdzenia = ['dynie2026', 'cukierki2026'];
-        
-        for (const ev of eventyDoSprawdzenia) {
-            try {
-                const res = await fetch(`${WORKER_URL}/members/event/${ev}/read?discordId=${userId}`);
-                const data = await res.json();
-
-                // Jeśli w chmurze nie ma zapisu lub tablica items jest pusta
-                if (!data.exists || !data.items || !Array.isArray(data.items) || data.items.length === 0) {
-                    const localKey = `chrabstwo_zebrane_${ev}`;
-                    let lokalneDane = JSON.parse(localStorage.getItem(localKey) || "[]");
-                    
-                    if (lokalneDane.length === 0) {
-                        if (ev === 'dynie2026') {
-                            lokalneDane = JSON.parse(localStorage.getItem('chrabstwo_zebrane_dynie_dynie2026') || localStorage.getItem('chrabstwo_zebrane_dynie') || "[]");
-                        } else if (ev === 'cukierki2026') {
-                            lokalneDane = JSON.parse(localStorage.getItem('chrabstwo_zebrane_dynie_cukierki2026') || "[]");
-                        }
-                    }
-
-                    // Jeśli lokalnie są postępy, wypychamy je automatycznie do chmury
-                    if (lokalneDane.length > 0) {
-                        await fetch(`${WORKER_URL}/members/event/${ev}/migrate`, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ discordId: userId, items: lokalneDane })
-                        });
-                    }
-                }
-            } catch (e) {
-                console.error(`Błąd synchronizacji chmury dla ${ev}:`, e);
-            }
-        }
-    }
-
-    async function zweryfikujIWejdz(userId) {
+    async function zweryfikujIWejdz(token) {
         loaderText.innerText = "Weryfikacja uprawnień członka organizacji...";
 
         try {
-            const res = await fetch(`${WORKER_URL}/members/read?userId=${userId}`);
+            const res = await fetch(`${WORKER_URL}/members/read`, tokenOptions(token));
+            if (res.status === 401) { wylogujIBlad('Sesja Discord wygasła. Zaloguj się ponownie.'); return; }
+            if (res.status === 403) { wylogujIBlad('Odmowa dostępu: konto nie posiada wymaganej rangi członka organizacji.'); return; }
+            if (!res.ok) throw new Error('Błąd weryfikacji');
             const data = await res.json();
 
-            if (data.allowed) {
+            if (data.allowed === true) {
+                const identity = await fetch('https://discord.com/api/users/@me', tokenOptions(token));
+                if (identity.status === 401) { wylogujIBlad('Sesja Discord wygasła. Zaloguj się ponownie.'); return; }
+                if (!identity.ok) throw new Error('Błąd weryfikacji Discord');
+                const user = await identity.json();
+                if (!/^\d+$/.test(user.id || '')) throw new Error('Nieprawidłowe ID Discord');
                 const zaGodzine = new Date().getTime() + (60 * 60 * 1000);
-                localStorage.setItem("login_wygasa", zaGodzine);
-
-                loaderText.innerText = "Synchronizowanie postępów z chmurą...";
-                await synchronizujPustaChmureW3Tle(userId);
+                localStorage.setItem('discord_user_id', user.id);
+                localStorage.setItem('discord_access_token', token);
+                localStorage.setItem('login_wygasa', zaGodzine);
+                localStorage.setItem('discord_display_name', typeof data.displayName === 'string' && data.displayName.trim() ? data.displayName.trim() : user.global_name || user.username || '');
 
                 loaderText.innerText = "Zalogowano pomyślnie! Ładowanie mapy...";
                 setTimeout(() => {
-                    window.location.href = "map.html?event=dynie2026&json=dynie26.json";
+                    const eventId = sessionStorage.getItem("chrabstwo_return_event");
+                    sessionStorage.removeItem("chrabstwo_return_event");
+                    window.location.replace(eventId ? `map.html?event=${encodeURIComponent(eventId)}` : "map.html");
                 }, 1000);
             } else {
                 wylogujIBlad("Odmowa dostępu: Twoje konto nie posiada wymaganej rangi 'Członek org' na serwerze Discord.");
@@ -325,16 +299,17 @@
         loader.style.display = "none";
         errorDiv.innerText = tekst;
         errorDiv.style.display = "block";
+        btn.disabled = !checkbox.checked;
+        btnContent.style.display = 'flex';
+        btnLoader.style.display = 'none';
     }
 
     function wylogujIBlad(tekst) {
         localStorage.removeItem("discord_user_id");
         localStorage.removeItem("discord_access_token");
         localStorage.removeItem("login_wygasa");
-        loginBox.style.display = "block";
-        loader.style.display = "none";
-        errorDiv.innerText = tekst;
-        errorDiv.style.display = "block";
+        localStorage.removeItem("discord_display_name");
+        pokazBladLogowania(tekst);
     }
 </script>
 
