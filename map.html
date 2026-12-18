@@ -1268,8 +1268,10 @@
         return [...publishedPointIds].reduce((total, key) => total + Number(collected.has(key)), 0);
     }
     function aktualizujLicznik() {
+        const total = publishedPointIds.size;
         byId('collected-count').textContent = countPublished(zebraneElementy);
-        byId('total-count').textContent = publishedPointIds.size;
+        byId('total-count').textContent = total;
+        tell(category && pointsLoaded && total === 0 ? `${category.title} · punkty wkrótce` : '');
         renderSaveTooltip();
     }
 
@@ -1500,7 +1502,6 @@
             }
         }
         odswiezMarkeryNaMapie();
-        tell(!category || wszystkieElementyDane.length ? '' : `${category.title} · punkty wkrótce`);
     }
     async function uruchomMapę() {
         retry.disabled = true;
