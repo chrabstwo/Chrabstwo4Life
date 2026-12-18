@@ -1804,7 +1804,10 @@
         if (imageEditor) imageEditor.dispose();
         imageEditor = editor;
         if (editor.keepFile) url.value = '';
-        submit.onclick = save;
+        submit.onclick = click => {
+            click.stopPropagation();
+            save();
+        };
         if (missingFiles.has(key) && !existingFile) editor.tell('Plik szkicu nie jest już w pamięci. Dodaj go ponownie lub zapisz edycję bez pliku.');
         refreshImage();
     }
@@ -1832,7 +1835,11 @@
                     ${pointFields(item)}<div class="admin-point-actions"><button class="admin-save-point" type="button">Zapisz edycję</button><button class="admin-save-point admin-delete-point" type="button">Usuń</button></div>`;
                 popup.append(edit);
                 setupEditor(edit, key, () => saveDraft(item.y, item.x, key, true), item);
-                edit.querySelector('.admin-delete-point').onclick = () => queuePointDeletion(key);
+                edit.querySelector('.admin-delete-point').onclick = click => {
+                    // Stop the click before removing the popup from the DOM.
+                    click.stopPropagation();
+                    queuePointDeletion(key);
+                };
                 event.popup.update();
             });
         }
