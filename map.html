@@ -465,7 +465,10 @@
             padding: 10px 12px; background: #141922; border: 1px solid #475569; border-radius: 8px;
             box-shadow: 0 6px 20px #0008; visibility: hidden; pointer-events: none;
         }
-        .cloud-status-wrap:hover .cloud-save-tooltip, .cloud-status-wrap:focus-within .cloud-save-tooltip { visibility: visible; }
+        .cloud-status-wrap:focus-visible .cloud-save-tooltip { visibility: visible; }
+        @media (hover: hover) {
+            .cloud-status-wrap:hover .cloud-save-tooltip { visibility: visible; }
+        }
         .cloud-save-tooltip .cloud-save-info { margin: 0; }
         .cloud-save-tooltip .cloud-save-info + .cloud-save-info { border-top: 1px solid #2a2e3d; margin-top: 8px; padding-top: 8px; }
         .cloud-save-tooltip time, .cloud-save-count { display: block; margin-top: 3px; color: #e2e8f0; font-variant-numeric: tabular-nums; }
@@ -533,6 +536,7 @@
         .admin-point-actions button { flex: 1; width: auto; }
         .admin-point-actions .admin-delete-point { background: #b91c1c; }
         .admin-point-actions .admin-delete-point:hover { background: #dc2626; }
+        .admin-missing-ids { margin: 2px 0 8px; color: #facc15; font-size: 11px; overflow-wrap: anywhere; }
         .admin-box button:disabled, .admin-save-point:disabled { opacity:.55; cursor:not-allowed; }
         .popup-img {
             max-width: 100%;
@@ -1346,7 +1350,7 @@
 
             const popupContent = `
                 <div class="popup-box">
-                    <b style="font-size: 13px; color: #f8fafc;">${storyStyle ? esc(storyStyle.nazwa) : `Punkt #${esc(idVal)}`}</b><br>
+                    <b style="font-size: 13px; color: #f8fafc;">${storyStyle ? esc(storyStyle.nazwa) : `Punkt #${esc(displayNumber(item, idVal))}`}</b><br>
                     <div style="font-size: 11px; color: #94a3b8; margin: 2px 0 6px 0;">Y: <b>${esc(item.y)}</b>, X: <b>${esc(item.x)}</b></div>
                     ${descHtml}
                     ${imgHtml}
@@ -1427,10 +1431,53 @@
         odswiezPanelAdmina();
         return true;
     }
+    const validDisplayNumber = value => /^[1-9]\d{0,11}$/.test(String(value));
+    const displayNumber = (point, fallback) => validDisplayNumber(point?.displayId) ? Number(point.displayId) : Number(fallback);
+    function publishedDisplayNumbers() {
+        return rawPoints.flatMap((point, i) => {
+            const key = keyOf(point, i);
+            return Object.hasOwn(pendingDeletes, key) ? [] : [displayNumber(point, key)];
+        });
+    }
+    function newDraftKeys() {
+        return Object.keys(modyfikowaneElementy).filter(key => basePointsForDrafts[key] === null);
+    }
+    function activeDisplayNumbers() {
+        return [...publishedDisplayNumbers(), ...newDraftKeys().map(key => displayNumber(modyfikowaneElementy[key], key))];
+    }
+    function displayNumberInfo() {
+        const ids = [...new Set(activeDisplayNumbers())].filter(validDisplayNumber).sort((a,b) => a-b);
+        const missing = [];
+        let last = 0;
+        for (const id of ids) {
+            if (id > last + 1) missing.push(id === last + 2 ? String(last + 1) : `${last + 1}–${id - 1}`);
+            last = id;
+        }
+        return {next:last+1,missing};
+    }
+    function reconcileDisplayNumbers() {
+        if (isStory) return false;
+        const used = new Set(publishedDisplayNumbers());
+        let next = displayNumberInfo().next, changed = false;
+        for (const key of newDraftKeys()) {
+            const point = modyfikowaneElementy[key];
+            let number = displayNumber(point, key);
+            if (used.has(number) && validDisplayNumber(next)) {
+                number = next++;
+                point.displayId = number;
+                changed = true;
+            }
+            used.add(number);
+        }
+        return changed;
+    }
     function renumberDrafts() {
         const occupied = new Set([...rawPoints.map(keyOf), ...retiredIds]);
-        const added = Object.keys(modyfikowaneElementy).filter(key => basePointsForDrafts[key] === null);
-        if (!added.some(key => occupied.has(key))) return;
+        const added = newDraftKeys();
+        if (!added.some(key => occupied.has(key))) {
+            if (reconcileDisplayNumbers()) persistDrafts();
+            return;
+        }
         const moved = added.map(key => ({ key, point: modyfikowaneElementy[key], file: draftFiles.get(key), missing: missingFiles.has(key) }));
         const reserved = [...occupied, ...Object.keys(modyfikowaneElementy).filter(key => basePointsForDrafts[key] !== null)].filter(positiveId);
         let next = reserved.reduce((max, id) => Math.max(max, Number(id)), 0);
@@ -1438,13 +1485,14 @@
         for (const { key } of moved) {
             delete modyfikowaneElementy[key]; delete basePointsForDrafts[key]; draftFiles.delete(key); missingFiles.delete(key);
         }
-        for (const { point, file, missing } of moved) {
+        for (const { key: oldKey, point, file, missing } of moved) {
             const key = String(++next);
-            modyfikowaneElementy[key] = { ...point, id: next };
+            modyfikowaneElementy[key] = { ...point, id: next, ...(!isStory ? {displayId:displayNumber(point,oldKey)} : {}) };
             basePointsForDrafts[key] = null;
             if (file) draftFiles.set(key, file);
             if (missing) missingFiles.add(key);
         }
+        reconcileDisplayNumbers();
         persistDrafts();
     }
     const samePoint = (a, b) => {
@@ -1524,13 +1572,14 @@
             const item = document.createElement('div');
             item.className = 'change-item';
             const label = document.createElement('span');
-            label.textContent = `ID: ${key} · do usunięcia`;
+            label.textContent = `ID: ${displayNumber(pendingDeletes[key], key)} · do usunięcia`;
             const undo = document.createElement('button');
             undo.type = 'button'; undo.textContent = 'Cofnij'; undo.disabled = adminBusy;
             undo.style.cssText = 'background:#475569; width:auto; padding:2px 6px; font-size:10px;';
             undo.onclick = () => {
                 if (adminBusy) return;
                 delete pendingDeletes[key];
+                reconcileDisplayNumbers();
                 persistDrafts();
                 showLocationConflicts([]);
                 applyDrafts();
@@ -1544,7 +1593,7 @@
             item.className = 'change-item';
             const label = document.createElement('span');
             const status = staleDraft(key) ? ' · nieaktualny szkic' : missingFiles.has(key) && !draftFiles.has(key) ? ' · dodaj zdjęcie ponownie' : draftFiles.has(key) ? ' · zdjęcie w pamięci' : '';
-            label.textContent = `ID: ${key}${modyfikowaneElementy[key].isEdit ? ' (edytowane)' : ''}${status}`;
+            label.textContent = `ID: ${displayNumber(modyfikowaneElementy[key],key)}${modyfikowaneElementy[key].isEdit ? ' (edytowane)' : ''}${status}`;
             const remove = document.createElement('button');
             remove.textContent = 'Usuń';
             remove.style.cssText = 'background:#ef4444; width:auto; padding:2px 6px; font-size:10px;';
@@ -1673,7 +1722,11 @@
     function saveDraft(y, x, targetId, isExisting) {
         if (!czyAdmin || adminBusy || !imageEditor || imageEditor.loading) return;
         const { root, blob, keepFile, url, tell } = imageEditor;
-        const id = String(isExisting ? targetId : root.querySelector('#admin-item-id')?.value ?? targetId);
+        const id = String(targetId);
+        const visibleId = root.querySelector('#admin-item-id')?.value;
+        if (!isExisting && !isStory && (!validDisplayNumber(visibleId) || activeDisplayNumbers().includes(Number(visibleId)))) {
+            tell('Użyj wolnego, dodatniego numeru punktu.'); return;
+        }
         if (!positiveId(id) || (!isExisting && (basePoint(id) || retiredIds.has(id) || Object.hasOwn(modyfikowaneElementy, id)))) {
             alert('Użyj wolnego, dodatniego numeru punktu.'); return;
         }
@@ -1683,6 +1736,11 @@
         const obj = { y, x };
         if (!isStory || !isExisting || (modyfikowaneElementy[id] ?? basePoint(id))?.id != null) obj.id = Number(id);
         if (isStory) obj.type = root.querySelector('#admin-type').value;
+        else if (!isExisting) obj.displayId = Number(visibleId);
+        else {
+            const previous = modyfikowaneElementy[id] ?? basePoint(id);
+            if (validDisplayNumber(previous?.displayId)) obj.displayId = Number(previous.displayId);
+        }
         const existingFile = draftFiles.get(id);
         const img = url.value.trim();
         if (!blob && img && !safeImage(img)) { tell('Podaj poprawny adres zdjęcia (HTTP/HTTPS).'); return; }
@@ -1854,6 +1912,9 @@
         const x = Math.round(e.latlng.lng);
         const keys = [...rawPoints.map(keyOf), ...retiredIds, ...Object.keys(modyfikowaneElementy)].filter(positiveId);
         const autoId = keys.reduce((max, id) => Math.max(max, Number(id)), 0) + 1;
+        const numbering = isStory ? null : displayNumberInfo();
+        const missingLabel = numbering?.missing.slice(0,20).join(', ');
+        const moreMissing = numbering?.missing.length > 20 ? ', …' : '';
 
         map.closePopup();
         if (tymczasowyCelownik) map.removeLayer(tymczasowyCelownik);
@@ -1865,7 +1926,8 @@
         const popupContent = `
             <div class="popup-box">
                 <div style="font-size: 11px; color: #94a3b8; margin-bottom: 4px;">Współrzędne: Y: <b>${y}</b>, X: <b>${x}</b></div>
-                ${isStory ? '' : `<label for="admin-item-id">ID punktu (auto):</label><input type="number" min="1" id="admin-item-id" value="${autoId}">`}
+                ${isStory ? '' : `<label for="admin-item-id">ID punktu (auto):</label><input type="number" min="1" max="999999999999" id="admin-item-id" value="${numbering.next}"${missingLabel ? ' aria-describedby="admin-missing-ids"' : ''}>
+                ${missingLabel ? `<div id="admin-missing-ids" class="admin-missing-ids"><span aria-hidden="true">⚠</span> Brakujące ID: ${missingLabel}${moreMissing}</div>` : ''}`}
                 ${pointFields()}
                 <button class="admin-save-point" type="button">Dodaj punkt</button>
             </div>
