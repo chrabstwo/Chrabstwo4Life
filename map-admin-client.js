@@ -99,7 +99,8 @@ window.mapAdminClient = (() => {
     }
     function validatePoints(data, publishing = false) {
         if (!hasRevision(data?.revision) || (publishing && data.success !== true) || !Array.isArray(data.points) ||
-            data.points.some(point => !point || !Number.isFinite(point.y) || !Number.isFinite(point.x))) throw invalid();
+            data.points.some(point => !point || !Number.isFinite(point.y) || !Number.isFinite(point.x)) ||
+            (data.deletedIds !== undefined && (!Array.isArray(data.deletedIds) || data.deletedIds.some(id => typeof id !== 'string' || !/^[1-9]\d{0,11}$/.test(id))))) throw invalid();
         return data;
     }
     async function points(base, categoryId, token, fetcher = fetch) {

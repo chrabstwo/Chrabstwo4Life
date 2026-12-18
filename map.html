@@ -529,6 +529,10 @@
         .admin-image-feedback { color:#cbd5e1; font-size:11px; margin:4px 0 7px; }
         .admin-save-point, .admin-image-clear { border:0; border-radius:6px; padding:7px 10px; cursor:pointer; background:#008d70; color:#fff; }
         .admin-image-clear { background:#475569; }
+        .admin-point-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+        .admin-point-actions button { flex: 1; width: auto; }
+        .admin-point-actions .admin-delete-point { background: #b91c1c; }
+        .admin-point-actions .admin-delete-point:hover { background: #dc2626; }
         .admin-box button:disabled, .admin-save-point:disabled { opacity:.55; cursor:not-allowed; }
         .popup-img {
             max-width: 100%;
@@ -761,7 +765,7 @@
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="progress-client.js"></script>
-<script src="map-admin-client.js?v=2"></script>
+<script src="map-admin-client.js?v=3"></script>
 <script src="story-markers.js"></script>
 <script type="module">
     const WORKER_URL = "https://patient-star-01ba.frebcraft17.workers.dev";
@@ -916,6 +920,8 @@
     const localModKey = `chrabstwo_map_admin_drafts:${discordUserId}:${EVENT_NAME}`;
     const legacyModKey = oldDraftFiles.has(EVENT_NAME) ? `chrabstwo_modyfikacje_${oldDraftFiles.get(EVENT_NAME)}` : null;
     let modyfikowaneElementy = Object.create(null), basePointsForDrafts = Object.create(null);
+    const pendingDeletes = Object.create(null);
+    const hasPointChanges = () => Object.keys(modyfikowaneElementy).length || Object.keys(pendingDeletes).length;
     let missingFiles = new Set();
     const draftFiles = new Map();
     let draftsLoaded = false;
@@ -1151,7 +1157,7 @@
         byId('admin-logged-view').hidden = !czyAdmin;
         byId('admin-close-btn').disabled = adminBusy;
         byId('admin-copy-btn').disabled = adminBusy;
-        byId('admin-publish-btn').disabled = adminBusy || adminRevision == null || !Object.keys(modyfikowaneElementy).length;
+        byId('admin-publish-btn').disabled = adminBusy || adminRevision == null || !hasPointChanges();
         catalogButton.disabled = catalogBusy;
         if (!catalogView.hidden) renderAdminCatalog();
         if (czyAdmin) odswiezKoszykZmian();
@@ -1164,6 +1170,7 @@
         try {
             const result = await adminClient.request(WORKER_URL, EVENT_NAME, getToken());
             rawPoints = result.points;
+            retiredIds = new Set(result.deletedIds ?? []);
             adminRevision = result.revision;
             seenAdminRevisions.clear();
             seenAdminRevisions.add(adminRevision);
@@ -1268,7 +1275,7 @@
 
     window.przelaczStanPunktu = function(id, action) {
         const key = String(id);
-        if (!progress || isStory || !publishedPointIds.has(key)) return;
+        if (!progress || isStory || !publishedPointIds.has(key) || (czyAdmin && action === 'niemam')) return;
         const items = new Set(zebraneElementy);
         const missing = { ...statusNieMam };
         if (action === 'niemam') {
@@ -1293,9 +1300,9 @@
         warstwyMarkerow = [];
 
         wszystkieElementyDane.forEach((item, index) => {
-            const idVal = item.id ?? (index + 1);
-            const strId = positiveId(idVal) ? String(idVal) : '';
             const draftKey = renderedKeys.get(item);
+            const idVal = item.id ?? draftKey ?? (index + 1);
+            const strId = positiveId(idVal) ? String(idVal) : '';
             const published = publishedPointIds.has(strId);
             const jestZebrana = published && zebraneElementy.includes(strId);
             const czyNieMam = published && !!statusNieMam[strId];
@@ -1317,16 +1324,11 @@
                         <button class="collected-btn" onclick="przelaczStanPunktu('${strId}', 'odwiedzony')">✓ Odwiedzony NPC</button>
                         <button class="collected-btn uncollect" onclick="przelaczStanPunktu('${strId}', 'niezebrane')" style="margin-top:4px;">Oznacz jako niezebrane</button>
                     `;
-                } else if (jestZebrana) {
-                    przyciskiHtml = `
-                        <button class="collected-btn uncollect" onclick="przelaczStanPunktu('${strId}', 'niezebrane')">Oznacz jako niezebrane</button>
-                        <button class="collected-btn grey-btn" onclick="przelaczStanPunktu('${strId}', 'niemam')" style="margin-top:4px;">✕ Nie mam</button>
-                    `;
                 } else {
-                    przyciskiHtml = `
-                        <button class="collected-btn" onclick="przelaczStanPunktu('${strId}', 'odwiedzony')">✓ Odwiedzony NPC</button>
-                        <button class="collected-btn grey-btn" onclick="przelaczStanPunktu('${strId}', 'niemam')" style="margin-top:4px;">✕ Nie mam</button>
-                    `;
+                    przyciskiHtml = jestZebrana
+                        ? `<button class="collected-btn uncollect" onclick="przelaczStanPunktu('${strId}', 'niezebrane')">Oznacz jako niezebrane</button>`
+                        : `<button class="collected-btn" onclick="przelaczStanPunktu('${strId}', 'odwiedzony')">✓ Odwiedzony NPC</button>`;
+                    if (!czyAdmin) przyciskiHtml += `<button class="collected-btn grey-btn" onclick="przelaczStanPunktu('${strId}', 'niemam')" style="margin-top:4px;">✕ Nie mam</button>`;
                 }
             } else {
                 const btnText = jestZebrana ? "✕ Nie mam" : "✓ Zebrane";
@@ -1366,7 +1368,7 @@
     }
 
     let rawPoints = [];
-    let publishedPointIds = new Set();
+    let publishedPointIds = new Set(), retiredIds = new Set();
     const externalPointIds = new Set();
     const seenAdminRevisions = new Set();
     let refreshSession = 0, conflictPairs = [], conflictPointIds = new Set(), conflictIndex = 0, overlappingPair = null;
@@ -1408,7 +1410,10 @@
     function adoptAdminPoints(result) {
         if (result.revision === adminRevision) return true;
         const keys = new Set(result.points.map(keyOf));
-        if (seenAdminRevisions.has(result.revision) || rawPoints.some((point, index) => !keys.has(keyOf(point, index)))) return false;
+        const deleted = new Set(result.deletedIds ?? []);
+        if (seenAdminRevisions.has(result.revision) || [...retiredIds].some(key => !deleted.has(key)) ||
+            rawPoints.some((point, index) => { const key = keyOf(point, index); return !keys.has(key) && !deleted.has(key); })) return false;
+        retiredIds = deleted;
         const priorIds = new Set(rawPoints.map(keyOf));
         for (const key of keys) if (!priorIds.has(key)) externalPointIds.add(key);
         rawPoints = result.points;
@@ -1421,12 +1426,12 @@
         return true;
     }
     function renumberDrafts() {
-        const occupied = new Set(rawPoints.map(keyOf));
+        const occupied = new Set([...rawPoints.map(keyOf), ...retiredIds]);
         const added = Object.keys(modyfikowaneElementy).filter(key => basePointsForDrafts[key] === null);
         if (!added.some(key => occupied.has(key))) return;
         const moved = added.map(key => ({ key, point: modyfikowaneElementy[key], file: draftFiles.get(key), missing: missingFiles.has(key) }));
         const reserved = [...occupied, ...Object.keys(modyfikowaneElementy).filter(key => basePointsForDrafts[key] !== null)].filter(positiveId);
-        let next = Math.max(0, ...reserved.map(Number));
+        let next = reserved.reduce((max, id) => Math.max(max, Number(id)), 0);
         if (next + moved.length > 999999999999) return;
         for (const { key } of moved) {
             delete modyfikowaneElementy[key]; delete basePointsForDrafts[key]; draftFiles.delete(key); missingFiles.delete(key);
@@ -1458,13 +1463,16 @@
                 if (positiveId(key) && value && Number.isFinite(value.y) && Number.isFinite(value.x)) modyfikowaneElementy[key] = value;
             }
             if (saved?.base && typeof saved.base === 'object') Object.assign(basePointsForDrafts, saved.base);
+            for (const [key, value] of Object.entries(saved?.deletes ?? {})) {
+                if (positiveId(key) && value && Number.isFinite(value.y) && Number.isFinite(value.x)) pendingDeletes[key] = value;
+            }
             missingFiles = new Set((Array.isArray(saved?.files) ? saved.files : []).filter(key => Object.hasOwn(modyfikowaneElementy, key)));
         } catch { /* Invalid local drafts are not applied. */ }
         draftsLoaded = true;
     }
     function persistDrafts() {
         try {
-            localStorage.setItem(localModKey, JSON.stringify({ drafts: modyfikowaneElementy, base: basePointsForDrafts, files: [...missingFiles] }));
+            localStorage.setItem(localModKey, JSON.stringify({ drafts: modyfikowaneElementy, base: basePointsForDrafts, deletes: pendingDeletes, files: [...missingFiles] }));
         } catch { sayAdmin('Nie można zapisać szkiców na urządzeniu. Są dostępne tylko w tej karcie.'); }
     }
     function releaseFile(key) {
@@ -1477,11 +1485,12 @@
         const known = new Set(rawPoints.map(keyOf));
         publishedPointIds = new Set([...known].filter(positiveId));
         renderedKeys = new WeakMap();
-        wszystkieElementyDane = rawPoints.map((item, index) => {
+        wszystkieElementyDane = rawPoints.flatMap((item, index) => {
             const key = keyOf(item, index);
+            if (czyAdmin && Object.hasOwn(pendingDeletes, key)) return [];
             const point = { ...item, ...(czyAdmin && !staleDraft(key) ? modyfikowaneElementy[key] : {}) };
             renderedKeys.set(point, key);
-            return point;
+            return [point];
         });
         if (czyAdmin) for (const [key, point] of Object.entries(modyfikowaneElementy)) {
             if (!known.has(key) && !staleDraft(key)) {
@@ -1508,8 +1517,27 @@
     function odswiezKoszykZmian() {
         const cart = byId('cart-items');
         cart.replaceChildren();
-        const keys = Object.keys(modyfikowaneElementy);
-        if (!keys.length) { cart.textContent = 'Brak lokalnych zmian.'; return; }
+        const keys = Object.keys(modyfikowaneElementy).filter(key => !Object.hasOwn(pendingDeletes, key));
+        if (!hasPointChanges()) { cart.textContent = 'Brak lokalnych zmian.'; return; }
+        for (const key of Object.keys(pendingDeletes)) {
+            const item = document.createElement('div');
+            item.className = 'change-item';
+            const label = document.createElement('span');
+            label.textContent = `ID: ${key} · do usunięcia`;
+            const undo = document.createElement('button');
+            undo.type = 'button'; undo.textContent = 'Cofnij'; undo.disabled = adminBusy;
+            undo.style.cssText = 'background:#475569; width:auto; padding:2px 6px; font-size:10px;';
+            undo.onclick = () => {
+                if (adminBusy) return;
+                delete pendingDeletes[key];
+                persistDrafts();
+                showLocationConflicts([]);
+                applyDrafts();
+                odswiezPanelAdmina();
+            };
+            item.append(label, undo);
+            cart.append(item);
+        }
         for (const key of keys) {
             const item = document.createElement('div');
             item.className = 'change-item';
@@ -1535,12 +1563,38 @@
             cart.append(item);
         }
     }
-    const pointsToSave = () => wszystkieElementyDane.map(({ isEdit, imageKey, ...point }) => imageKey ? { ...point, imageKey } : point);
+    function pointsToSave() {
+        const explicitStoryIds = isStory && Object.keys(pendingDeletes).length > 0;
+        return wszystkieElementyDane.map(item => {
+            const { isEdit, imageKey, ...point } = item;
+            if (explicitStoryIds) point.id ??= Number(renderedKeys.get(item));
+            if (imageKey) point.imageKey = imageKey;
+            return point;
+        });
+    }
+    function queuePointDeletion(key) {
+        if (!czyAdmin || adminBusy || !positiveId(key)) return;
+        const published = basePoint(key);
+        if (published) pendingDeletes[key] = published;
+        else {
+            delete modyfikowaneElementy[key];
+            delete basePointsForDrafts[key];
+            releaseFile(key);
+        }
+        map.closePopup();
+        persistDrafts();
+        showLocationConflicts([]);
+        applyDrafts();
+        odswiezPanelAdmina();
+    }
     function conflictWithDrafts() {
-        return Object.keys(modyfikowaneElementy).filter(staleDraft);
+        return [
+            ...Object.keys(modyfikowaneElementy).filter(key => !Object.hasOwn(pendingDeletes, key) && staleDraft(key)),
+            ...Object.keys(pendingDeletes).filter(key => !samePoint(pendingDeletes[key], basePoint(key)))
+        ];
     }
     function pendingImageBytes(exceptKey) {
-        return [...draftFiles].reduce((sum, [key, file]) => key === exceptKey ? sum : sum + file.blob.size, 0);
+        return [...draftFiles].reduce((sum, [key, file]) => key === exceptKey || Object.hasOwn(pendingDeletes, key) ? sum : sum + file.blob.size, 0);
     }
     byId('admin-copy-btn').onclick = async () => {
         const stale = conflictWithDrafts();
@@ -1551,11 +1605,12 @@
         } catch { sayAdmin('Nie udało się skopiować JSON do schowka.'); }
     };
     byId('admin-publish-btn').onclick = async () => {
-        if (!czyAdmin || adminRevision == null || adminBusy || !Object.keys(modyfikowaneElementy).length) return;
-        const lost = [...missingFiles].filter(key => !draftFiles.has(key));
+        if (!czyAdmin || adminRevision == null || adminBusy || !hasPointChanges()) return;
+        const deleteIds = Object.keys(pendingDeletes);
+        const lost = [...missingFiles].filter(key => !Object.hasOwn(pendingDeletes, key) && !draftFiles.has(key));
         if (lost.length) { sayAdmin(`Dodaj ponownie zdjęcia do punktów ${lost.join(', ')} albo zapisz ich edycję bez pliku.`); return; }
         if (pendingImageBytes() > adminClient.maxBatch) { sayAdmin('Łączny rozmiar zdjęć przekracza 4 MiB.'); return; }
-        if (draftFiles.size > adminClient.maxFiles) { sayAdmin('Zapisz maksymalnie 20 zdjęć naraz.'); return; }
+        if ([...draftFiles.keys()].filter(key => !Object.hasOwn(pendingDeletes, key)).length > adminClient.maxFiles) { sayAdmin('Zapisz maksymalnie 20 zdjęć naraz.'); return; }
         adminBusy = true;
         map.closePopup();
         showLocationConflicts([]);
@@ -1565,17 +1620,19 @@
             let result;
             for (let attempt = 0; attempt < 2; attempt++) {
                 const latest = await adminClient.request(WORKER_URL, EVENT_NAME, getToken());
+                if (deleteIds.length && !Array.isArray(latest.deletedIds)) throw new Error('Najpierw wdróż Workera z obsługą usuwania punktów.');
                 if (!adoptAdminPoints(latest)) throw new Error('KV zwróciło starszą wersję mapy. Spróbuj ponownie za chwilę.');
                 const stale = conflictWithDrafts();
-                if (stale.length) throw new Error(`Punkty ${stale.join(', ')} zmieniły się od rozpoczęcia edycji. Nie nadpisano ich. Usuń nieaktualne szkice i nanieś zmiany ponownie.`);
+                if (stale.length) throw new Error(`Punkty ${stale.join(', ')} zmieniły się od rozpoczęcia edycji. Cofnij ich usunięcie lub usuń nieaktualne szkice i nanieś zmiany ponownie.`);
                 const points = pointsToSave();
-                const images = await Promise.all(wszystkieElementyDane.flatMap((point, index) => {
-                    const uploaded = draftFiles.get(renderedKeys.get(point));
-                    return uploaded ? [adminClient.encode(keyOf(point, index), uploaded.blob)] : [];
+                const images = await Promise.all(wszystkieElementyDane.flatMap(point => {
+                    const key = renderedKeys.get(point);
+                    const uploaded = draftFiles.get(key);
+                    return uploaded ? [adminClient.encode(key, uploaded.blob)] : [];
                 }));
                 const sendingRevision = adminRevision;
                 try {
-                    result = await adminClient.request(WORKER_URL, EVENT_NAME, getToken(), { revision: sendingRevision, points, images });
+                    result = await adminClient.request(WORKER_URL, EVENT_NAME, getToken(), { revision: sendingRevision, points, images, deleteIds });
                     break;
                 } catch (error) {
                     if (error.status !== 409 || attempt) throw error;
@@ -1584,6 +1641,8 @@
                 }
             }
             rawPoints = result.points;
+            retiredIds = new Set(result.deletedIds ?? []);
+            for (const key of deleteIds) delete pendingDeletes[key];
             adminRevision = null; // The next edit session fetches the latest version.
             for (const key of draftFiles.keys()) releaseFile(key);
             modyfikowaneElementy = Object.create(null);
@@ -1614,7 +1673,7 @@
         if (!czyAdmin || adminBusy || !imageEditor || imageEditor.loading) return;
         const { root, blob, keepFile, url, tell } = imageEditor;
         const id = String(isExisting ? targetId : root.querySelector('#admin-item-id')?.value ?? targetId);
-        if (!positiveId(id) || (!isExisting && (basePoint(id) || Object.hasOwn(modyfikowaneElementy, id)))) {
+        if (!positiveId(id) || (!isExisting && (basePoint(id) || retiredIds.has(id) || Object.hasOwn(modyfikowaneElementy, id)))) {
             alert('Użyj wolnego, dodatniego numeru punktu.'); return;
         }
         if (staleDraft(id) && Object.hasOwn(modyfikowaneElementy, id)) {
@@ -1770,9 +1829,10 @@
                 edit.className = 'admin-point-edit';
                 edit.style.cssText = 'border-top:1px solid #2a2e3d; margin-top:8px; padding-top:8px;';
                 edit.innerHTML = `<div style="font-size:10px; color:#3b82f6; font-weight:bold; margin-bottom:4px;">TRYB ADMINA: EDYCJA</div>
-                    ${pointFields(item)}<button class="admin-save-point" type="button">Zapisz edycję</button>`;
+                    ${pointFields(item)}<div class="admin-point-actions"><button class="admin-save-point" type="button">Zapisz edycję</button><button class="admin-save-point admin-delete-point" type="button">Usuń</button></div>`;
                 popup.append(edit);
                 setupEditor(edit, key, () => saveDraft(item.y, item.x, key, true), item);
+                edit.querySelector('.admin-delete-point').onclick = () => queuePointDeletion(key);
                 event.popup.update();
             });
         }
@@ -1784,8 +1844,8 @@
 
         const y = Math.round(e.latlng.lat);
         const x = Math.round(e.latlng.lng);
-        const keys = [...rawPoints.map(keyOf), ...Object.keys(modyfikowaneElementy)].filter(positiveId).map(Number);
-        const autoId = Math.max(0, ...keys) + 1;
+        const keys = [...rawPoints.map(keyOf), ...retiredIds, ...Object.keys(modyfikowaneElementy)].filter(positiveId);
+        const autoId = keys.reduce((max, id) => Math.max(max, Number(id)), 0) + 1;
 
         map.closePopup();
         if (tymczasowyCelownik) map.removeLayer(tymczasowyCelownik);
