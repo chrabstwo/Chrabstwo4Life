@@ -62,6 +62,12 @@ window.mapAdminClient = (() => {
             }
             const response = await fetcher(`${base}${path}`, options);
             if (!response.ok) {
+                if (response.status === 422 && path.startsWith('/map/admin/event/')) {
+                    const problem = await response.json().catch(() => null);
+                    if (problem?.code === 'LOCATION_CONFLICT' && Array.isArray(problem.conflicts) && problem.conflicts.length && problem.conflicts.length <= 50 && problem.conflicts.every(pair => Array.isArray(pair) && pair.length === 2 && pair.every(id => typeof id === 'string' && /^[1-9]\d{0,11}$/.test(id)))) {
+                        throw Object.assign(new Error('Konflikt lokalizacji znajdziek'), { status: 422, conflicts: problem.conflicts });
+                    }
+                }
                 const messages = {
                     401: signIn,
                     403: 'Brak uprawnień do tej operacji.',

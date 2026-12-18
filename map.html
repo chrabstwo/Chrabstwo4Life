@@ -52,6 +52,11 @@
         #counter-box span {
             color: #00b894;
         }
+        #location-conflict { margin-top: 8px; color: #fde68a; font-size: 12px; white-space: normal; }
+        #location-conflict[hidden] { display: none; }
+        #location-conflict button { width: auto; margin-left: 6px; padding: 4px 8px; background: #334155; color: white; }
+        .conflict-pin-left > svg { transform: translateX(-14px); }
+        .conflict-pin-right > svg { transform: translateX(14px); }
 
         .sidebar-header {
             display: flex;
@@ -618,7 +623,8 @@
     <button id="map-retry" type="button" class="user-action-btn">Spróbuj ponownie</button>
 </div>
 <div id="counter-box">
-    <span id="counter-label">Zebrane:</span> <span id="collected-count">0</span>/<span id="total-count">0</span>
+    <div id="counter-progress"><span id="counter-label">Zebrane:</span> <span id="collected-count">0</span>/<span id="total-count">0</span></div>
+    <div id="location-conflict" hidden><strong id="location-conflict-label" role="status"></strong><button id="location-conflict-show" type="button">Pokaż</button></div>
 </div>
 
 <div id="cloud-overlay">
@@ -755,7 +761,7 @@
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="progress-client.js"></script>
-<script src="map-admin-client.js"></script>
+<script src="map-admin-client.js?v=2"></script>
 <script src="story-markers.js"></script>
 <script type="module">
     const WORKER_URL = "https://patient-star-01ba.frebcraft17.workers.dev";
@@ -850,6 +856,7 @@
     });
     byId('current-json-label').textContent = category?.title ?? '';
     byId('counter-box').hidden = !category || isStory;
+    byId('counter-progress').hidden = isStory;
     byId('progress-section').hidden = !category || isStory;
     byId('cloud-section').hidden = !category || isStory;
     if (isCukierki) {
@@ -883,7 +890,18 @@
 
     let czyAdmin = false, adminBusy = false, adminRevision = null, pointsLoaded = false;
     let catalogBusy = false, adminCatalogData = null;
-    const sayAdmin = text => { byId('admin-status').textContent = text; };
+    let adminStatusVersion = 0;
+    const sayAdmin = text => { adminStatusVersion++; byId('admin-status').textContent = text; };
+    function showSavedCountdown() {
+        byId('admin-status').textContent = 'Zapisano w bazie (5)';
+        const version = ++adminStatusVersion;
+        function step(left) {
+            if (version !== adminStatusVersion) return;
+            byId('admin-status').textContent = left ? `Zapisano w bazie (${left})` : '';
+            if (left) setTimeout(() => step(left - 1), 1000);
+        }
+        setTimeout(() => step(4), 1000);
+    }
     let zebraneElementy = [];
     let statusNieMam = {};
     const hideKey = `chrabstwo_hide_v2:${discordUserId}:${EVENT_NAME}`;
@@ -1147,11 +1165,16 @@
             const result = await adminClient.request(WORKER_URL, EVENT_NAME, getToken());
             rawPoints = result.points;
             adminRevision = result.revision;
+            seenAdminRevisions.clear();
+            seenAdminRevisions.add(adminRevision);
+            externalPointIds.clear();
             loadDrafts();
+            renumberDrafts();
             czyAdmin = true;
             map.closePopup();
             applyDrafts();
-            sayAdmin('Tryb edycji aktywny. Zdjęcia z pliku lub schowka pozostają w pamięci tej karty do publikacji.');
+            startAdminRefresh();
+            sayAdmin('');
         } catch (error) { sayAdmin(error.message); }
         finally { adminBusy = false; odswiezPanelAdmina(); }
     };
@@ -1159,6 +1182,8 @@
         if (adminBusy) return;
         czyAdmin = false;
         adminRevision = null;
+        stopAdminRefresh();
+        showLocationConflicts([]);
         map.closePopup();
         applyDrafts();
         sayAdmin('');
@@ -1206,7 +1231,7 @@
         };
     }
 
-    function stwórzIkonę(jestZebrana, jestZmodyfikowany, czyNieMam) {
+    function stwórzIkonę(jestZebrana, kolorEdycji, czyNieMam, offset = '') {
         let kolor = jestZebrana ? "#00b894" : "#ff5252";
         if (isCukierki) {
             if (czyNieMam) {
@@ -1215,17 +1240,17 @@
                 kolor = jestZebrana ? "#00b894" : "#ff5252";
             }
         }
-        if (jestZmodyfikowany) kolor = "#3b82f6";
+        if (kolorEdycji) kolor = kolorEdycji;
 
         const pinSvg = `
             <svg width="30" height="42" viewBox="0 0 384 512" xmlns="http://www.w3.org/2000/svg">
                 <path fill="${kolor}" stroke="#ffffff" stroke-width="20" d="M172.268 501.67C26.97 291.031 0 269.413 0 192 0 85.961 85.961 0 192 0s192 85.961 192 192c0 77.413-26.97 99.031-172.268 309.67-9.535 13.774-29.93 13.773-39.464 0zM192 272c44.183 0 80-35.817 80-80s-35.817-80-80-80-80 35.817-80 80 35.817 80 80 80z"/>
             </svg>
         `;
-        let klasaIkony = "custom-google-pin";
-        if (isCukierki && czyNieMam) {
+        let klasaIkony = `custom-google-pin ${offset}`;
+        if (!kolorEdycji && isCukierki && czyNieMam) {
             klasaIkony += " marker-zebrany-cukierki";
-        } else if (jestZebrana) {
+        } else if (!kolorEdycji && jestZebrana) {
             klasaIkony += isCukierki ? "" : " marker-zebrany-dynie";
         }
         return L.divIcon({ className: klasaIkony, html: pinSvg, iconSize: [30, 42], iconAnchor: [15, 42], popupAnchor: [0, -38] });
@@ -1274,12 +1299,13 @@
             const published = publishedPointIds.has(strId);
             const jestZebrana = published && zebraneElementy.includes(strId);
             const czyNieMam = published && !!statusNieMam[strId];
-            const jestZmodyfikowany = czyAdmin && !!modyfikowaneElementy[draftKey];
-
-            if (ukryjZebrane && (jestZebrana || czyNieMam)) return;
+            const inConflict = czyAdmin && conflictPointIds.has(draftKey);
+            const editingColor = czyAdmin && Object.hasOwn(modyfikowaneElementy, draftKey) ? '#6b7280' : czyAdmin && (inConflict || externalPointIds.has(draftKey)) ? '#3b82f6' : '';
+            if (!inConflict && ukryjZebrane && (jestZebrana || czyNieMam)) return;
 
             const storyStyle = isStory ? window.storyMarkerStyle(item.type) : null;
-            const icon = isStory ? L.divIcon({ className: 'custom-vector-icon', html: storyStyle.svg, iconSize: [38,38], iconAnchor: [19,19], popupAnchor: [0,-19] }) : stwórzIkonę(jestZebrana, jestZmodyfikowany, czyNieMam);
+            const offset = overlappingPair?.[0] === draftKey ? 'conflict-pin-left' : overlappingPair?.[1] === draftKey ? 'conflict-pin-right' : '';
+            const icon = storyStyle && !editingColor ? L.divIcon({ className: 'custom-vector-icon', html: storyStyle.svg, iconSize: [38,38], iconAnchor: [19,19], popupAnchor: [0,-19] }) : stwórzIkonę(jestZebrana, editingColor, czyNieMam, offset);
             const marker = L.marker([item.y, item.x], { icon });
             marker.chrabstwoItem = item;
 
@@ -1341,6 +1367,79 @@
 
     let rawPoints = [];
     let publishedPointIds = new Set();
+    const externalPointIds = new Set();
+    const seenAdminRevisions = new Set();
+    let refreshSession = 0, conflictPairs = [], conflictPointIds = new Set(), conflictIndex = 0, overlappingPair = null;
+    function showLocationConflicts(pairs) {
+        conflictPairs = pairs;
+        conflictPointIds = new Set(pairs.flat());
+        conflictIndex = 0;
+        overlappingPair = null;
+        byId('location-conflict').hidden = !pairs.length;
+        byId('location-conflict-label').textContent = pairs.length ? 'Konflikt lokalizacji znajdziek' : '';
+        if (isStory) byId('counter-box').hidden = !pairs.length;
+    }
+    byId('location-conflict-show').onclick = () => {
+        if (!czyAdmin || adminBusy || !conflictPairs.length) return;
+        const pair = conflictPairs[conflictIndex++ % conflictPairs.length];
+        const points = pair.map(key => wszystkieElementyDane.find(point => renderedKeys.get(point) === key));
+        if (points.some(point => !point)) return;
+        map.closePopup();
+        overlappingPair = points[0].x === points[1].x && points[0].y === points[1].y ? pair : null;
+        odswiezMarkeryNaMapie();
+        map.fitBounds(points.map(point => [point.y, point.x]), { padding: [75,75], maxZoom: Math.min(2, map.getMaxZoom()) });
+    };
+    function stopAdminRefresh() { refreshSession++; }
+    function startAdminRefresh() {
+        const session = ++refreshSession;
+        const refresh = async () => {
+            if (session !== refreshSession) return;
+            if (!adminBusy && !document.hidden && !imageEditor?.root.isConnected) {
+                const previousRevision = adminRevision;
+                try {
+                    const result = await adminClient.request(WORKER_URL, EVENT_NAME, getToken());
+                    if (session === refreshSession && !adminBusy && !imageEditor?.root.isConnected && adminRevision === previousRevision) adoptAdminPoints(result);
+                } catch { /* A temporary read failure must not discard the local edit. */ }
+            }
+            if (session === refreshSession) setTimeout(refresh, 5000);
+        };
+        setTimeout(refresh, 5000);
+    }
+    function adoptAdminPoints(result) {
+        if (result.revision === adminRevision) return true;
+        const keys = new Set(result.points.map(keyOf));
+        if (seenAdminRevisions.has(result.revision) || rawPoints.some((point, index) => !keys.has(keyOf(point, index)))) return false;
+        const priorIds = new Set(rawPoints.map(keyOf));
+        for (const key of keys) if (!priorIds.has(key)) externalPointIds.add(key);
+        rawPoints = result.points;
+        adminRevision = result.revision;
+        seenAdminRevisions.add(adminRevision);
+        renumberDrafts();
+        showLocationConflicts([]);
+        applyDrafts();
+        odswiezPanelAdmina();
+        return true;
+    }
+    function renumberDrafts() {
+        const occupied = new Set(rawPoints.map(keyOf));
+        const added = Object.keys(modyfikowaneElementy).filter(key => basePointsForDrafts[key] === null);
+        if (!added.some(key => occupied.has(key))) return;
+        const moved = added.map(key => ({ key, point: modyfikowaneElementy[key], file: draftFiles.get(key), missing: missingFiles.has(key) }));
+        const reserved = [...occupied, ...Object.keys(modyfikowaneElementy).filter(key => basePointsForDrafts[key] !== null)].filter(positiveId);
+        let next = Math.max(0, ...reserved.map(Number));
+        if (next + moved.length > 999999999999) return;
+        for (const { key } of moved) {
+            delete modyfikowaneElementy[key]; delete basePointsForDrafts[key]; draftFiles.delete(key); missingFiles.delete(key);
+        }
+        for (const { point, file, missing } of moved) {
+            const key = String(++next);
+            modyfikowaneElementy[key] = { ...point, id: next };
+            basePointsForDrafts[key] = null;
+            if (file) draftFiles.set(key, file);
+            if (missing) missingFiles.add(key);
+        }
+        persistDrafts();
+    }
     const samePoint = (a, b) => {
         if (a === b) return true;
         if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
@@ -1386,7 +1485,7 @@
         });
         if (czyAdmin) for (const [key, point] of Object.entries(modyfikowaneElementy)) {
             if (!known.has(key) && !staleDraft(key)) {
-                const rendered = { ...point };
+                const rendered = { ...point, id: Number(key) };
                 wszystkieElementyDane.push(rendered);
                 renderedKeys.set(rendered, key);
             }
@@ -1428,6 +1527,7 @@
                 delete basePointsForDrafts[key];
                 releaseFile(key);
                 persistDrafts();
+                showLocationConflicts([]);
                 applyDrafts();
                 odswiezPanelAdmina();
             };
@@ -1452,24 +1552,37 @@
     };
     byId('admin-publish-btn').onclick = async () => {
         if (!czyAdmin || adminRevision == null || adminBusy || !Object.keys(modyfikowaneElementy).length) return;
-        const stale = conflictWithDrafts();
-        if (stale.length) { sayAdmin(`Punkty ${stale.join(', ')} zmieniły się lub pochodzą ze starego edytora. Usuń oznaczone szkice i nanieś zmiany na aktualną wersję.`); return; }
         const lost = [...missingFiles].filter(key => !draftFiles.has(key));
         if (lost.length) { sayAdmin(`Dodaj ponownie zdjęcia do punktów ${lost.join(', ')} albo zapisz ich edycję bez pliku.`); return; }
         if (pendingImageBytes() > adminClient.maxBatch) { sayAdmin('Łączny rozmiar zdjęć przekracza 4 MiB.'); return; }
         if (draftFiles.size > adminClient.maxFiles) { sayAdmin('Zapisz maksymalnie 20 zdjęć naraz.'); return; }
-        if (!confirm(`Zapisać punkty kategorii „${category.title}” oraz nowe zdjęcia (${draftFiles.size}) w prywatnej bazie?`)) return;
         adminBusy = true;
         map.closePopup();
+        showLocationConflicts([]);
         odswiezPanelAdmina();
         sayAdmin('Zapisywanie punktów i zdjęć…');
         try {
-            const points = pointsToSave();
-            const images = await Promise.all(wszystkieElementyDane.flatMap((point, index) => {
-                const uploaded = draftFiles.get(renderedKeys.get(point));
-                return uploaded ? [adminClient.encode(keyOf(point, index), uploaded.blob)] : [];
-            }));
-            const result = await adminClient.request(WORKER_URL, EVENT_NAME, getToken(), { revision: adminRevision, points, images });
+            let result;
+            for (let attempt = 0; attempt < 2; attempt++) {
+                const latest = await adminClient.request(WORKER_URL, EVENT_NAME, getToken());
+                if (!adoptAdminPoints(latest)) throw new Error('KV zwróciło starszą wersję mapy. Spróbuj ponownie za chwilę.');
+                const stale = conflictWithDrafts();
+                if (stale.length) throw new Error(`Punkty ${stale.join(', ')} zmieniły się od rozpoczęcia edycji. Nie nadpisano ich. Usuń nieaktualne szkice i nanieś zmiany ponownie.`);
+                const points = pointsToSave();
+                const images = await Promise.all(wszystkieElementyDane.flatMap((point, index) => {
+                    const uploaded = draftFiles.get(renderedKeys.get(point));
+                    return uploaded ? [adminClient.encode(keyOf(point, index), uploaded.blob)] : [];
+                }));
+                const sendingRevision = adminRevision;
+                try {
+                    result = await adminClient.request(WORKER_URL, EVENT_NAME, getToken(), { revision: sendingRevision, points, images });
+                    break;
+                } catch (error) {
+                    if (error.status !== 409 || attempt) throw error;
+                    const updated = await adminClient.request(WORKER_URL, EVENT_NAME, getToken());
+                    if (updated.revision === sendingRevision || !adoptAdminPoints(updated)) throw error;
+                }
+            }
             rawPoints = result.points;
             adminRevision = null; // The next edit session fetches the latest version.
             for (const key of draftFiles.keys()) releaseFile(key);
@@ -1478,13 +1591,17 @@
             missingFiles.clear();
             persistDrafts();
             czyAdmin = false;
+            stopAdminRefresh();
             applyDrafts();
-            sayAdmin('Zapisano punkty i zdjęcia w prywatnej bazie.');
+            showSavedCountdown();
         } catch (error) {
-            adminRevision = null;
-            czyAdmin = false;
-            applyDrafts();
-            sayAdmin(`${error.message} Szkice zachowano w karcie. Otwórz panel ponownie przed kolejną próbą.`);
+            if (error.conflicts) {
+                showLocationConflicts(error.conflicts);
+                odswiezMarkeryNaMapie();
+                sayAdmin('');
+            } else {
+                sayAdmin(`${error.message} Szkice zachowano.`);
+            }
         } finally { adminBusy = false; odswiezPanelAdmina(); }
     };
     window.addEventListener('beforeunload', event => {
@@ -1504,8 +1621,8 @@
             imageEditor.tell('Usuń oznaczony nieaktualny szkic z koszyka przed ponowną edycją tego punktu.'); return;
         }
         const obj = { y, x };
-        if (!isStory) obj.id = Number(id);
-        else obj.type = root.querySelector('#admin-type').value;
+        if (!isStory || !isExisting || (modyfikowaneElementy[id] ?? basePoint(id))?.id != null) obj.id = Number(id);
+        if (isStory) obj.type = root.querySelector('#admin-type').value;
         const existingFile = draftFiles.get(id);
         const img = url.value.trim();
         if (!blob && img && !safeImage(img)) { tell('Podaj poprawny adres zdjęcia (HTTP/HTTPS).'); return; }
@@ -1522,6 +1639,7 @@
         if (!Object.hasOwn(basePointsForDrafts, id)) basePointsForDrafts[id] = basePoint(id);
         modyfikowaneElementy[id] = { ...obj, isEdit: isExisting };
         persistDrafts();
+        showLocationConflicts([]);
         map.closePopup();
         applyDrafts();
         odswiezPanelAdmina();
