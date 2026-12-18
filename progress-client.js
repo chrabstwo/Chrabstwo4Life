@@ -15,7 +15,8 @@ window.createMapProgress = function ({ storage, userId, eventId, base, cloud, on
     let remote = null;
     let mode = cloud ? 'loading' : 'local';
     let currentWrite = null, timer = null, lastWrite = 0;
-    const notify = (next, detail) => { mode = next; onStatus(next, state, remote, detail); };
+    const notify = (next, detail) => { mode = next; onStatus(next, state, remote, detail, local); };
+    const sameContent = (a, b) => a === null || b === null ? a === b : same(a, b);
     function persist(next) {
         const normalized = normalize(next);
         storage.setItem(prefix, JSON.stringify(normalized));
@@ -33,7 +34,6 @@ window.createMapProgress = function ({ storage, userId, eventId, base, cloud, on
     }
     const endpoint = action => `${base}/members/event/${encodeURIComponent(eventId)}/${action}`;
     const signInError = 'Sesja Discord wygasła. Zaloguj się ponownie.';
-    const conflictError = '⚠ Chmura ma inną wersję · porównaj zapisy';
     async function request(url, options) {
         const token = getToken();
         if (!token) throw Object.assign(new Error(signInError), { status: 401 });
@@ -52,15 +52,17 @@ window.createMapProgress = function ({ storage, userId, eventId, base, cloud, on
         if (data?.exists !== true || !Array.isArray(data.items)) throw new Error('Nieprawidłowa odpowiedź chmury');
         return normalize(data);
     }
+    function reconcile(fresh) {
+        remote = fresh;
+        if (!local && remote) persist(remote);
+        if (remote && same(state, remote)) notify('synced');
+        else if (!remote && same(state, empty())) notify('ready');
+        else notify('conflict');
+    }
     async function init() {
         if (!cloud) { notify('local'); return; }
-        try {
-            remote = await read();
-            if (!local && remote) { persist(remote); notify('synced'); }
-            else if (remote && same(state, remote)) { notify('synced'); }
-            else if (!remote && same(state, empty())) { notify('ready'); }
-            else { notify('conflict'); }
-        } catch (error) { notify('error', error.status === 401 ? error.message : 'Nie udało się odczytać chmury'); }
+        try { reconcile(await read()); }
+        catch (error) { notify('error', error.status === 401 ? error.message : 'Nie udało się odczytać chmury.'); }
     }
     function update(next) {
         persist({ ...next, updatedAt: new Date().toISOString() });
@@ -68,13 +70,13 @@ window.createMapProgress = function ({ storage, userId, eventId, base, cloud, on
         if (['ready', 'synced', 'pending', 'saving'].includes(mode)) {
             if (mode !== 'saving') notify('pending');
             if (!currentWrite) schedule();
-        } else { notify('conflict'); }
+        } else if (mode === 'conflict') { reconcile(remote); }
+        else if (mode === 'error') { notify('error', 'Postęp zachowano na tym urządzeniu.'); }
     }
     function schedule() {
         clearTimeout(timer);
         timer = setTimeout(() => void write(), Math.max(450, lastWrite + interval - Date.now()));
     }
-    const remoteMatches = (a, b) => a === null || b === null ? a === b : same(a, b) && a.updatedAt === b.updatedAt;
     async function write(reviewed = false) {
         clearTimeout(timer);
         if (currentWrite) return currentWrite;
@@ -84,11 +86,12 @@ window.createMapProgress = function ({ storage, userId, eventId, base, cloud, on
             try {
                 if (!reviewed) {
                     const beforeWrite = await read();
-                    if (!remoteMatches(remote, beforeWrite)) {
-                        remote = beforeWrite;
-                        notify('conflict', conflictError);
-                        return false;
+                    if (!sameContent(remote, beforeWrite) || (beforeWrite && same(state, beforeWrite))) {
+                        reconcile(beforeWrite);
+                        return mode !== 'conflict';
                     }
+                    // Only the cloud timestamp changed. Use the newest revision for the POST.
+                    remote = beforeWrite;
                 }
                 lastWrite = Date.now();
                 const result = await request(endpoint('write'), { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -99,33 +102,52 @@ window.createMapProgress = function ({ storage, userId, eventId, base, cloud, on
                 else { notify('pending'); schedule(); }
                 return true;
             } catch (error) {
-                if (error.status === 409) notify('conflict', conflictError);
-                else notify('error', `Zapisano lokalnie; chmura: ${error.message}`);
+                if (error.status === 409) {
+                    try {
+                        const prior = remote;
+                        const fresh = await read();
+                        if (sameContent(prior, fresh) && !(fresh && same(state, fresh))) {
+                            remote = fresh;
+                            notify('error', 'Chmura nie przyjęła zapisu. Postęp zachowano lokalnie.');
+                        } else reconcile(fresh);
+                        return mode === 'synced' || mode === 'ready';
+                    } catch (readError) { notify('error', readError.status === 401 ? readError.message : 'Nie udało się sprawdzić zapisu w chmurze.'); }
+                } else notify('error', `Zapisano lokalnie; chmura: ${error.message}`);
                 return false;
             } finally { currentWrite = null; }
         };
         currentWrite = operations();
         return currentWrite;
     }
-    async function refresh() { return read(); }
-    async function chooseLocal(reviewed) {
-        if (!cloud || busy()) return false;
+    async function review() {
+        if (!cloud || !['conflict', 'error'].includes(mode)) return null;
         try {
-            remote = await read();
-            if ((remote === null) !== (reviewed === null) || (remote && (!same(remote, reviewed) || remote.updatedAt !== reviewed.updatedAt))) {
-                notify('conflict', 'Zapis chmurowy zmienił się. Sprawdź ponownie obie wersje.');
-                return false;
-            }
-            return await write(true);
-        } catch (error) { notify('error', error.status === 401 ? error.message : 'Nie udało się sprawdzić aktualnej wersji w chmurze'); return false; }
+            reconcile(await read());
+            return mode === 'conflict' ? { local, remote } : null;
+        } catch (error) { notify('error', error.status === 401 ? error.message : 'Nie udało się odczytać chmury. Postęp lokalny jest zachowany.'); return null; }
     }
-    function chooseRemote(reviewed) {
-        if (!cloud || busy() || !reviewed) return false;
-        if (local && !same(local, reviewed)) storage.setItem(`${prefix}:backup:${Date.now()}`, JSON.stringify(local));
-        persist(reviewed);
-        remote = reviewed;
-        notify('synced');
-        return true;
+    async function chooseLocal(reviewed) {
+        if (!cloud || mode !== 'conflict') return false;
+        try {
+            const fresh = await read();
+            reconcile(fresh);
+            if (mode !== 'conflict') return true;
+            if (!sameContent(fresh, reviewed)) return false;
+            return await write(true);
+        } catch (error) { notify('error', error.status === 401 ? error.message : 'Nie udało się sprawdzić aktualnej wersji w chmurze.'); return false; }
+    }
+    async function chooseRemote(reviewed) {
+        if (!cloud || mode !== 'conflict' || !reviewed) return false;
+        try {
+            const fresh = await read();
+            reconcile(fresh);
+            if (mode !== 'conflict') return true;
+            if (!sameContent(fresh, reviewed)) return false;
+            if (local && !same(local, fresh)) storage.setItem(`${prefix}:backup:${Date.now()}`, JSON.stringify(local));
+            persist(fresh);
+            notify('synced');
+            return true;
+        } catch (error) { notify('error', error.status === 401 ? error.message : 'Nie udało się pobrać aktualnego zapisu z chmury.'); return false; }
     }
     function importLegacy() {
         const value = legacy();
@@ -133,9 +155,10 @@ window.createMapProgress = function ({ storage, userId, eventId, base, cloud, on
         if (local && !same(local, value)) storage.setItem(`${prefix}:backup:${Date.now()}`, JSON.stringify(local));
         storage.setItem(ownerKey, String(userId));
         persist(value);
-        notify(cloud ? 'conflict' : 'local');
+        if (cloud && mode !== 'error') reconcile(remote);
+        else notify(cloud ? 'error' : 'local', cloud ? 'Dawny zapis wczytano lokalnie.' : undefined);
         return true;
     }
     function busy() { return ['loading', 'pending', 'saving'].includes(mode); }
-    return { init, update, refresh, chooseLocal, chooseRemote, importLegacy, legacy, busy, current: () => state, unsent: () => ['pending', 'saving', 'conflict', 'error'].includes(mode) };
+    return { init, update, review, chooseLocal, chooseRemote, importLegacy, legacy, busy, current: () => state, canReview: () => cloud && ['conflict', 'error'].includes(mode), unsent: () => ['pending', 'saving', 'conflict', 'error'].includes(mode) };
 };

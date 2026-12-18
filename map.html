@@ -356,6 +356,7 @@
         }
         .cloud-col {
             flex: 1;
+            min-width: 0;
             background: #141720;
             border: 1px solid #2a2e3d;
             border-radius: 8px;
@@ -363,6 +364,7 @@
             display: flex;
             flex-direction: column;
             justify-content: space-between;
+            gap: 12px;
         }
         .cloud-col-title {
             font-size: 11px;
@@ -372,15 +374,19 @@
             margin-bottom: 6px;
         }
         .cloud-col-time {
-            font-size: 12px;
+            display: block;
+            font-size: 13px;
             color: #f8fafc;
-            margin-bottom: 12px;
-            font-weight: 600;
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
         }
+        .cloud-col-state { font-size: 12px; color: #cbd5e1; line-height: 1.4; margin-top: 5px; }
+        .draft-progress-note { margin: 8px 0 4px; padding: 7px 9px; border-radius: 6px; background: #203047; color: #bfdbfe; font-size: 11px; line-height: 1.4; }
+        #cloud-differences { font-size: 12px; color: #cbd5e1; white-space: pre-line; margin: -4px 0 12px; }
         .cloud-btn {
             width: 100%;
-            height: 35px;
-            padding: 0 9px;
+            min-height: 39px;
+            padding: 7px 9px;
             border: none;
             font-weight: bold;
             border-radius: 6px;
@@ -402,6 +408,11 @@
 
         .cloud-btn-upload { background: #334155; color: #cbd5e1; border: 1px solid #475569; }
         .cloud-btn-upload:hover { background: #3e4c66; color: white; }
+        .cloud-btn:disabled, .cloud-btn:disabled:hover, .cloud-btn-reject:disabled { opacity: .42; cursor: not-allowed; transform: none; }
+        .cloud-btn-download.is-missing:disabled, .cloud-btn-download.is-missing:disabled:hover { background: #394558; color: #aebbd0; opacity: 1; }
+        .cloud-lock { display: none; width: 14px; height: 14px; flex: 0 0 14px; }
+        .cloud-btn-download.is-missing:disabled:hover .cloud-lock { display: inline-block; }
+        .cloud-btn:focus-visible, .cloud-btn-reject:focus-visible, .cloud-status-box:focus-visible, #admin-section button:focus-visible { outline: 2px solid #5eead4; outline-offset: 2px; }
 
         .cloud-btn-reject {
             width: 100%;
@@ -421,22 +432,27 @@
         .cloud-btn-reject:active { transform: scale(0.97); }
 
         .cloud-status-box {
-            font-size: 11px;
-            padding: 8px;
+            font-family: inherit;
+            font-size: 12px;
+            line-height: 1.35;
+            padding: 8px 10px;
             background: #141720;
-            border-radius: 6px;
+            color: #e2e8f0;
+            border-radius: 7px;
             border: 1px solid #2a2e3d;
             text-align: center;
-            cursor: pointer;
             width: 100%;
-            height: 38px;
+            min-height: 38px;
             box-sizing: border-box;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            overflow: hidden;
         }
+        .cloud-status-box:disabled { opacity: 1; cursor: default; }
+        .cloud-status-box:not(:disabled) { cursor: pointer; }
+        .cloud-status-box:not(:disabled):hover { background: #233041; }
+        .cloud-status-box[data-mode=synced] { color: #6ee7b7; }
+        .cloud-status-box[data-mode=conflict] { color: #fcd34d; }
+        .cloud-status-box[data-mode=error] { color: #fdba74; }
+        .cloud-save-info { font-size: 11px; color: #94a3b8; margin-top: 7px; line-height: 1.35; }
+        .cloud-save-info time { display: block; margin-top: 2px; color: #e2e8f0; font-variant-numeric: tabular-nums; }
 
         /* --- ANIMACJA ŁADOWANIA (KROPKI) --- */
         .loading-dots {
@@ -548,6 +564,23 @@
         #event-menu summary { cursor: pointer; font-size: 12px; color: #cbd5e1; padding: 7px 0; }
         .event-group-title { font-weight: 650; font-size: 13px; color: #e2e8f0; margin: 8px 0; }
         #discord-display-name { color: #94a3b8; font-size: 12px; overflow-wrap: anywhere; margin: 0 0 10px; }
+        #sidebar.minimized #discord-display-name { display: none; }
+        #sidebar:not(.minimized), .cloud-modal {
+            color-scheme: dark;
+            scrollbar-width: thin;
+            scrollbar-color: #53647a #1e222d;
+            overscroll-behavior: contain;
+        }
+        #sidebar::-webkit-scrollbar, .cloud-modal::-webkit-scrollbar { width: 8px; }
+        #sidebar::-webkit-scrollbar-track, .cloud-modal::-webkit-scrollbar-track { background: #1e222d; border-radius: 8px; }
+        #sidebar::-webkit-scrollbar-thumb, .cloud-modal::-webkit-scrollbar-thumb { background: #53647a; border: 2px solid #1e222d; border-radius: 8px; }
+        #sidebar::-webkit-scrollbar-thumb:hover, .cloud-modal::-webkit-scrollbar-thumb:hover { background: #7386a0; }
+        #sidebar::-webkit-scrollbar-button, .cloud-modal::-webkit-scrollbar-button { display: none; }
+        #admin-catalog-btn { background: #334155; }
+        #admin-catalog-btn:hover { background: #475569; }
+        #admin-open-btn { margin-top: 8px; }
+        #admin-section button { min-height: 36px; }
+        #admin-section button:disabled { opacity: .5; cursor: not-allowed; }
         #map-notice { position: fixed; z-index: 1001; top: 68px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 24px); border: 1px solid #334155; background: #1e222d; padding: 8px 12px; color: #e2e8f0; border-radius: 7px; font: 13px sans-serif; text-align: center; }
         #map-error { position: fixed; z-index: 1000; top: 50%; left: 50%; transform: translate(-50%, -50%); width: max-content; max-width: calc(100vw - 24px); box-sizing: border-box; border: 1px solid #ef4444; border-radius: 8px; background: #1e222d; padding: 14px; color: #fff; font: 600 15px sans-serif; text-align: center; pointer-events: none; }
         #map-error button { margin-top: 8px; pointer-events: auto; }
@@ -558,6 +591,7 @@
         .cloud-modal { max-width: calc(100vw - 24px); box-sizing: border-box; }
         [hidden] { display: none !important; }
         @media (max-width: 540px) { #sidebar { max-height: 58dvh; } #counter-box { top: 10px; white-space: nowrap; max-width: calc(100vw - 24px); } #map-notice { top: 57px; } }
+        @media (max-width: 390px) { .cloud-columns-row { flex-direction: column; } .cloud-modal { padding: 16px; max-height: calc(100dvh - 24px); overflow-y: auto; } }
     </style>
 </head>
 <body>
@@ -573,13 +607,13 @@
     <button id="map-retry" type="button" class="user-action-btn">Spróbuj ponownie</button>
 </div>
 <div id="counter-box">
-    <span id="counter-label">Zebranych znajdziek:</span> <span id="collected-count">0</span>/<span id="total-count">0</span>
+    <span id="counter-label">Zebrane:</span> <span id="collected-count">0</span>/<span id="total-count">0</span>
 </div>
 
 <div id="cloud-overlay">
-    <div class="cloud-modal">
+    <div class="cloud-modal" role="dialog" aria-modal="true" aria-labelledby="cloud-title">
         <div class="cloud-header">
-            <h3 class="cloud-title">Konflikt danych z chmurą</h3>
+            <h3 class="cloud-title" id="cloud-title">Konflikt danych z chmurą</h3>
             <div class="tooltip-container">
                 <div class="tooltip-icon">?</div>
                 <div class="tooltip-text">Migracja i zapis w chmurze pozwala na zachowanie postępów znajdziek na koncie Discord.</div>
@@ -593,7 +627,8 @@
             <div class="cloud-col">
                 <div>
                     <div class="cloud-col-title">Ostatni zapis (lokalny)</div>
-                    <div class="cloud-col-time" id="local-timestamp">-</div>
+                    <div class="cloud-col-time" id="local-timestamp">Brak zapisu</div>
+                    <div class="cloud-col-state" id="local-save-state"></div>
                 </div>
                 <button id="btn-upload-cloud" class="cloud-btn cloud-btn-upload" onclick="akcjaWyslijDoChmury()">
                     <span>Wyślij do chmury</span>
@@ -602,14 +637,17 @@
             <div class="cloud-col">
                 <div>
                     <div class="cloud-col-title">Ostatni zapis w chmurze</div>
-                    <div class="cloud-col-time" id="cloud-timestamp">-</div>
+                    <div class="cloud-col-time" id="cloud-timestamp">Brak zapisu</div>
+                    <div class="cloud-col-state" id="cloud-save-state"></div>
                 </div>
-                <button id="btn-download-cloud" class="cloud-btn cloud-btn-download" onclick="akcjaPobierzZChmury()">
+                <button id="btn-download-cloud" class="cloud-btn cloud-btn-download" type="button" onclick="akcjaPobierzZChmury()" aria-describedby="cloud-timestamp">
+                    <svg class="cloud-lock" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="4" y="9" width="12" height="8" rx="2"/><path d="M7 9V6a3 3 0 0 1 6 0v3m-3 3v2"/></svg>
                     <span>Pobierz z chmury</span>
                 </button>
             </div>
         </div>
-        <button class="cloud-btn-reject" onclick="zamknijCloudModal()">Odrzuć</button>
+        <div id="cloud-differences" hidden></div>
+        <button id="cloud-close" class="cloud-btn-reject" type="button" onclick="zamknijCloudModal()">Zamknij bez zmian</button>
     </div>
 </div>
 
@@ -645,9 +683,10 @@
 
     <div class="menu-section" id="cloud-section">
         <h4>Chmura</h4>
-        <div id="cloud-status-indicator" class="cloud-status-box" onclick="otworzRecznaSynchronizacje()">
-            Sprawdzanie stanu...
-        </div>
+        <button id="cloud-status-indicator" type="button" class="cloud-status-box" disabled>Sprawdzanie stanu…</button>
+        <div class="cloud-save-info" id="cloud-status-detail" role="status" hidden></div>
+        <div class="cloud-save-info" id="sidebar-local-save" hidden>Ostatni zapis lokalny<time id="sidebar-local-time"></time></div>
+        <div class="cloud-save-info" id="sidebar-cloud-save" hidden>Ostatni zapis w chmurze<time id="sidebar-cloud-time"></time></div>
         <button id="import-legacy" class="user-action-btn" style="margin-top:6px" hidden>Wczytaj dawny zapis z tej przeglądarki</button>
     </div>
 
@@ -799,7 +838,6 @@
     byId('progress-section').hidden = !category || isStory;
     byId('cloud-section').hidden = !category || isStory;
     if (isCukierki) {
-        byId('counter-label').textContent = 'Odwiedzonych NPC:';
         byId('progress-header-title').textContent = 'Postęp NPC';
         byId('hide-collected-label').textContent = 'Ukryj odwiedzonych';
     }
@@ -850,21 +888,37 @@
     let draftsLoaded = false;
     const indicator = byId('cloud-status-indicator');
     const importBtn = byId('import-legacy');
-    const timeLabel = value => value ? new Date(value).toLocaleString('pl-PL') : '—';
+    const saveDate = new Intl.DateTimeFormat('pl-PL', {
+        day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+    });
+    const timeLabel = value => value ? saveDate.format(new Date(value)) : 'Data zapisu nieznana';
     let reviewedRemote = null;
+    let reviewingCloud = false;
+    let choosingCloud = false;
+    function renderLastSave(side, record) {
+        byId(`sidebar-${side}-save`).hidden = !record;
+        const time = byId(`sidebar-${side}-time`);
+        time.textContent = record ? timeLabel(record.updatedAt) : '';
+        time.dateTime = record?.updatedAt || '';
+    }
     const progress = category ? window.createMapProgress({ storage: localStorage, userId: discordUserId, eventId: EVENT_NAME,
         base: WORKER_URL, cloud: category.cloud, getToken,
-        onStatus(mode, state, remote, detail) {
+        onStatus(mode, state, remote, detail, local) {
             zebraneElementy = [...state.items];
             statusNieMam = { ...state.niemam };
             const labels = {
                 ready: 'Chmura gotowa — brak wcześniejszego zapisu', synced: '✓ Zsynchronizowano',
                 loading: 'Sprawdzanie chmury…', pending: 'Zapisano lokalnie · oczekuje na chmurę', saving: 'Zapisywanie w chmurze…',
-                local: 'Zapis na tym urządzeniu · chmura jeszcze nieaktywna',
-                conflict: '⚠ Różne zapisy · kliknij, aby porównać', error: '⚠ Brak synchronizacji · kliknij, aby ponowić'
+                local: 'Zapis na tym urządzeniu · chmura nieaktywna',
+                conflict: 'Konflikt danych z chmurą - kliknij', error: 'Problem z chmurą - spróbuj ponownie'
             };
-            indicator.textContent = detail || labels[mode];
-            indicator.title = mode === 'synced' ? timeLabel(remote?.updatedAt) : '';
+            indicator.textContent = labels[mode];
+            indicator.setAttribute('data-mode', mode);
+            indicator.disabled = reviewingCloud || choosingCloud || !progress.canReview();
+            byId('cloud-status-detail').textContent = detail || '';
+            byId('cloud-status-detail').hidden = !detail;
+            renderLastSave('local', local);
+            renderLastSave('cloud', remote);
             importBtn.disabled = progress.busy();
         }
     }) : null;
@@ -873,33 +927,72 @@
         if (!confirm('To zapis ze starszej wersji mapy, bez informacji o koncie. Wczytać go jako lokalny zapis tego konta? Nie zastąpi to automatycznie danych w chmurze.')) return;
         if (progress.importLegacy()) { refreshImport(); odswiezMarkeryNaMapie(); }
     };
-    indicator.style.cursor = category?.cloud ? 'pointer' : 'default';
-    window.otworzRecznaSynchronizacje = async function() {
-        if (!category?.cloud || progress.busy()) return;
+    function renderComparison(side, record) {
+        byId(`${side}-timestamp`).textContent = record ? timeLabel(record.updatedAt) : 'Brak zapisu';
+        byId(`${side}-save-state`).textContent = record ? `Stan: ${record.items.length} zebranych · ${Object.keys(record.niemam).length} „Nie ma”` : '';
+    }
+    function renderDifferences(local, remote) {
+        const differences = byId('cloud-differences');
+        const lines = [];
+        if (local && remote) {
+            const addDiff = (a, b, label) => {
+                const known = new Set(b);
+                const unique = a.filter(id => !known.has(id));
+                if (unique.length) lines.push(`${label}: ${unique.slice(0, 6).map(id => `#${id}`).join(', ')}${unique.length > 6 ? ` +${unique.length - 6}` : ''}`);
+            };
+            addDiff(local.items, remote.items, 'Zebrane tylko lokalnie');
+            addDiff(remote.items, local.items, 'Zebrane tylko w chmurze');
+            addDiff(Object.keys(local.niemam), Object.keys(remote.niemam), '„Nie ma” tylko lokalnie');
+            addDiff(Object.keys(remote.niemam), Object.keys(local.niemam), '„Nie ma” tylko w chmurze');
+        }
+        differences.textContent = lines.join('\n');
+        differences.hidden = !lines.length;
+    }
+    indicator.onclick = async () => {
+        if (!progress?.canReview() || reviewingCloud || choosingCloud) return;
+        reviewingCloud = true;
+        indicator.disabled = true;
         try {
-            reviewedRemote = await progress.refresh();
-            if (progress.busy()) return;
-            const local = progress.current();
-            const summarize = state => state ? `${timeLabel(state.updatedAt)} · ${state.items.length} zebranych · ${Object.keys(state.niemam).length} „Nie ma”` : 'Brak zapisu';
-            byId('local-timestamp').textContent = summarize(local);
-            byId('cloud-timestamp').textContent = summarize(reviewedRemote);
-            byId('btn-download-cloud').disabled = !reviewedRemote;
+            const result = await progress.review();
+            odswiezMarkeryNaMapie();
+            if (!result) return;
+            reviewedRemote = result.remote;
+            renderComparison('local', result.local);
+            renderComparison('cloud', reviewedRemote);
+            renderDifferences(result.local, reviewedRemote);
+            byId('btn-upload-cloud').disabled = !result.local;
+            const download = byId('btn-download-cloud');
+            download.disabled = !reviewedRemote;
+            download.classList.toggle('is-missing', !reviewedRemote);
             byId('cloud-overlay').style.display = 'flex';
-        } catch (error) { indicator.textContent = error.status === 401 ? error.message : '⚠ Nie można odczytać chmury. Zapis na urządzeniu jest zachowany.'; }
+            byId('cloud-close').focus?.();
+        } finally { reviewingCloud = false; indicator.disabled = !progress.canReview(); }
     };
-    window.zamknijCloudModal = () => { byId('cloud-overlay').style.display = 'none'; };
-    window.akcjaWyslijDoChmury = async () => {
-        if (!confirm('Zastąpić zapis tej kategorii w chmurze wersją z tego urządzenia?')) return;
-        const button = byId('btn-upload-cloud');
-        button.disabled = true; byId('btn-download-cloud').disabled = true;
-        try { if (await progress.chooseLocal(reviewedRemote)) window.zamknijCloudModal();
-              else { window.zamknijCloudModal(); } }
-        finally { button.disabled = false; byId('btn-download-cloud').disabled = !reviewedRemote; }
+    window.zamknijCloudModal = () => {
+        if (choosingCloud) return;
+        byId('cloud-overlay').style.display = 'none';
+        if (!indicator.disabled) indicator.focus?.();
     };
-    window.akcjaPobierzZChmury = () => {
-        if (!confirm('Zastąpić lokalny zapis tej kategorii wersją z chmury?')) return;
-        if (progress.chooseRemote(reviewedRemote)) { odswiezMarkeryNaMapie(); window.zamknijCloudModal(); }
-    };
+    async function chooseCloud(source) {
+        if (choosingCloud || !progress?.canReview() || byId('cloud-overlay').style.display !== 'flex') return;
+        if (source === 'cloud' && !reviewedRemote) return;
+        const message = source === 'local' ? 'Zastąpić zapis tej kategorii w chmurze wersją z tego urządzenia?' : 'Zastąpić lokalny zapis tej kategorii wersją z chmury?';
+        if (!confirm(message)) return;
+        choosingCloud = true;
+        for (const id of ['btn-upload-cloud', 'btn-download-cloud', 'cloud-close']) byId(id).disabled = true;
+        try {
+            if (source === 'local') await progress.chooseLocal(reviewedRemote);
+            else await progress.chooseRemote(reviewedRemote);
+            odswiezMarkeryNaMapie();
+        } finally {
+            choosingCloud = false;
+            byId('cloud-close').disabled = false;
+            indicator.disabled = !progress.canReview();
+            window.zamknijCloudModal();
+        }
+    }
+    window.akcjaWyslijDoChmury = () => chooseCloud('local');
+    window.akcjaPobierzZChmury = () => chooseCloud('cloud');
     byId('reset-progress-btn').onclick = () => {
         if (!confirm('Zresetować postęp tylko w tej kategorii?')) return;
         progress.update({ items: [], niemam: {} });
@@ -1041,6 +1134,7 @@
     const imageBounds = [[0, 0], [2048, 2048]];
     const cameraBounds = [[-300, -300], [2348, 2348]];
     const map = L.map('map', { crs: L.CRS.Simple, minZoom: -1, maxZoom: 3, maxBounds: cameraBounds, maxBoundsViscosity: 0.7 });
+    map.attributionControl?.setPrefix(false);
     L.imageOverlay('map_hq.jpg', imageBounds).addTo(map);
     map.fitBounds(imageBounds);
 
@@ -1104,12 +1198,15 @@
     }
 
     function aktualizujLicznik() {
-        document.getElementById("collected-count").innerText = zebraneElementy.length;
-        document.getElementById("total-count").innerText = wszystkieElementyDane.length;
+        const collected = new Set(zebraneElementy);
+        const count = [...publishedPointIds].reduce((total, key) => total + Number(collected.has(key)), 0);
+        byId('collected-count').textContent = count;
+        byId('total-count').textContent = publishedPointIds.size;
     }
 
     window.przelaczStanPunktu = function(id, action) {
         const key = String(id);
+        if (!progress || isStory || !publishedPointIds.has(key)) return;
         const items = new Set(zebraneElementy);
         const missing = { ...statusNieMam };
         if (action === 'niemam') {
@@ -1137,8 +1234,9 @@
             const idVal = item.id ?? (index + 1);
             const strId = positiveId(idVal) ? String(idVal) : '';
             const draftKey = renderedKeys.get(item);
-            const jestZebrana = zebraneElementy.includes(strId);
-            const czyNieMam = !!statusNieMam[strId];
+            const published = publishedPointIds.has(strId);
+            const jestZebrana = published && zebraneElementy.includes(strId);
+            const czyNieMam = published && !!statusNieMam[strId];
             const jestZmodyfikowany = czyAdmin && !!modyfikowaneElementy[draftKey];
 
             if (ukryjZebrane && (jestZebrana || czyNieMam)) return;
@@ -1149,7 +1247,9 @@
             marker.chrabstwoItem = item;
 
             let przyciskiHtml = '';
-            if (isStory || !strId) { przyciskiHtml = ""; } else if (isCukierki) {
+            if (isStory || !strId) { przyciskiHtml = ''; }
+            else if (!published) { przyciskiHtml = '<p class="draft-progress-note">Szkic — możesz oznaczyć punkt jako zebrany dopiero po zapisaniu zmian w bazie.</p>'; }
+            else if (isCukierki) {
                 if (czyNieMam) {
                     przyciskiHtml = `
                         <button class="collected-btn" onclick="przelaczStanPunktu('${strId}', 'odwiedzony')">✓ Odwiedzony NPC</button>
@@ -1204,6 +1304,7 @@
     }
 
     let rawPoints = [];
+    let publishedPointIds = new Set();
     const samePoint = (a, b) => {
         if (a === b) return true;
         if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
@@ -1238,11 +1339,11 @@
         missingFiles.delete(key);
     }
     function applyDrafts() {
-        const known = new Set();
+        const known = new Set(rawPoints.map(keyOf));
+        publishedPointIds = new Set([...known].filter(positiveId));
         renderedKeys = new WeakMap();
         wszystkieElementyDane = rawPoints.map((item, index) => {
             const key = keyOf(item, index);
-            known.add(key);
             const point = { ...item, ...(czyAdmin && !staleDraft(key) ? modyfikowaneElementy[key] : {}) };
             renderedKeys.set(point, key);
             return point;
