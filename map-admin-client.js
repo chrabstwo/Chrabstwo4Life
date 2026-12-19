@@ -101,6 +101,12 @@ window.mapAdminClient = (() => {
             (data.deletedIds !== undefined && (!Array.isArray(data.deletedIds) || data.deletedIds.some(id => typeof id !== 'string' || !/^[1-9]\d{0,11}$/.test(id))))) throw invalid();
         return data;
     }
+    async function news(base, categoryId, token, since) {
+        const query = new URLSearchParams();
+        if (categoryId) query.set('category', categoryId);
+        if (since) query.set('since', String(since));
+        return transport(base, `/map/news?${query}`, token);
+    }
     async function points(base, categoryId, token, fetcher = fetch) {
         return validatePoints(await transport(base, `/map/event/${encodeURIComponent(categoryId)}`, token, { fetcher }));
     }
@@ -119,5 +125,5 @@ window.mapAdminClient = (() => {
         if (!imageTypes.includes(result.type) || !result.size) throw invalid();
         return result;
     }
-    return { checkFile, uploadImage, safeImage, catalog, adminCatalog, importCatalog, points, request, image, isHidden, maxImage, imageTypes };
+    return { checkFile, uploadImage, safeImage, catalog, adminCatalog, importCatalog, news, points, request, image, isHidden, maxImage, imageTypes };
 })();

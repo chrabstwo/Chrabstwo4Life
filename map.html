@@ -57,6 +57,17 @@
         #location-conflict button { width: auto; margin-left: 6px; padding: 4px 8px; background: #334155; color: white; }
         .conflict-pin-left > svg { transform: translateX(-14px); }
         .conflict-pin-right > svg { transform: translateX(14px); }
+        #map-news { position: fixed; right: 20px; bottom: 20px; z-index: 1100; width: min(280px, calc(100vw - 40px)); max-height: 90dvh; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #53647a #1e222d; display: grid; gap: 7px; }
+        @media (max-width: 600px) { #map-news { right: 12px; top: 68px; bottom: auto; max-height: 38dvh; } }
+        .map-news-card { position: relative; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 10px; overflow: hidden; padding: 10px 10px 12px 12px; border: 1px solid #2a2e3d; border-radius: 9px; background: #1e222d; color: #e2e8f0; font: 13px sans-serif; box-shadow: 0 4px 12px #0005; }
+        .map-news-card strong { display: block; overflow-wrap: anywhere; }
+        .map-news-locate { display: grid; place-items: center; width: 32px; height: 32px; padding: 6px; border: 1px solid #39475a; border-radius: 7px; background: #141720; color: #00b894; cursor: pointer; }
+        .map-news-locate:hover { background: #253345; }
+        .map-news-locate:focus-visible { outline: 2px solid #5eead4; }
+        .map-news-locate svg { display: block; width: 14px; height: 19px; fill: currentColor; }
+        .map-news-timer { position: absolute; inset: auto 0 0; height: 2px; background: #00b894; transform-origin: left; transform: scaleX(var(--news-start,1)); animation: map-news-countdown var(--news-duration,10s) linear forwards; }
+        @keyframes map-news-countdown { to { transform: scaleX(0); } }
+        @media (prefers-reduced-motion: reduce) { .map-news-timer { animation: none; } }
 
         .sidebar-header {
             display: flex;
@@ -785,10 +796,12 @@
 </div>
 
 <div id="map"></div>
+<section id="map-news" aria-label="Nowe znajdźki" aria-live="polite" hidden></section>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="progress-client.js"></script>
-<script src="map-admin-client.js?v=4"></script>
+<script src="map-admin-client.js?v=5"></script>
+<script src="map-news.js?v=2"></script>
 <script src="story-markers.js"></script>
 <script type="module">
     const WORKER_URL = "https://patient-star-01ba.frebcraft17.workers.dev";
@@ -1265,6 +1278,7 @@
         try {
             const result = await adminClient.request(WORKER_URL, EVENT_NAME, getToken());
             rawPoints = result.points;
+            trackMapRevision(result.revision);
             retiredIds = new Set(result.deletedIds ?? []);
             adminRevision = result.revision;
             seenAdminRevisions.clear();
@@ -1464,7 +1478,13 @@
         aktualizujLicznik();
     }
 
-    let rawPoints = [];
+    let rawPoints = [], loadedMapRevision = null;
+    const seenMapRevisions = new Set();
+    function trackMapRevision(value) {
+        loadedMapRevision = value;
+        seenMapRevisions.add(value);
+        if (seenMapRevisions.size > 128) seenMapRevisions.delete(seenMapRevisions.values().next().value);
+    }
     let publishedPointIds = new Set(), retiredIds = new Set();
     const externalPointIds = new Set();
     const seenAdminRevisions = new Set();
@@ -1514,6 +1534,7 @@
         const priorIds = new Set(rawPoints.map(keyOf));
         for (const key of keys) if (!priorIds.has(key)) externalPointIds.add(key);
         rawPoints = result.points;
+        trackMapRevision(result.revision);
         adminRevision = result.revision;
         seenAdminRevisions.add(adminRevision);
         renumberDrafts();
@@ -1645,7 +1666,9 @@
     async function uruchomMapę() {
         retry.disabled = true;
         try {
-            rawPoints = (await adminClient.points(WORKER_URL, EVENT_NAME, getToken())).points;
+            const result = await adminClient.points(WORKER_URL, EVENT_NAME, getToken());
+            rawPoints = result.points;
+            trackMapRevision(result.revision);
         } catch (error) {
             handleMapAccessError(error);
             if (!accessStopped) showMapError(() => void uruchomMapę());
@@ -1656,6 +1679,8 @@
         mapError.hidden = true;
         applyDrafts();
         odswiezPanelAdmina();
+        focusRequestedPoint();
+        startNews();
     }
 
     function odswiezKoszykZmian() {
@@ -1804,6 +1829,7 @@
                 }
             }
             rawPoints = result.points;
+            trackMapRevision(result.revision);
             retiredIds = new Set(result.deletedIds ?? []);
             for (const key of deleteIds) delete pendingDeletes[key];
             adminRevision = null; // The next edit session fetches the latest version.
@@ -1816,6 +1842,7 @@
             stopAdminRefresh();
             applyDrafts();
             showSavedCountdown();
+            if (result.publication) newsController?.receive([result.publication]);
         } catch (error) {
             if (error.conflicts) {
                 showLocationConflicts(error.conflicts);
@@ -2055,6 +2082,56 @@
         if (tymczasowyCelownik) { map.removeLayer(tymczasowyCelownik); tymczasowyCelownik = null; }
     });
 
+    let popupOpen = false;
+    map.on('popupopen', () => { popupOpen = true; });
+    map.on('popupclose', () => { popupOpen = false; });
+    const focusParam = new URLSearchParams(location.search).get('focus');
+    let requestedFocus = validDisplayNumber(focusParam) ? focusParam : null;
+    function focusRequestedPoint() {
+        if (!requestedFocus) return false;
+        const point = basePoint(requestedFocus);
+        if (!point) return false;
+        requestedFocus = null;
+        map.closePopup();
+        map.flyTo([point.y,point.x],Math.max(map.getZoom(),2),{duration:0.45});
+        return true;
+    }
+    let refreshingNewsPoints = false;
+    async function updateNewsPoints(revision, force = false) {
+        if (refreshingNewsPoints || !category || !pointsLoaded || czyAdmin || adminBusy || (!force && popupOpen) || (!force && (loadedMapRevision === revision || seenMapRevisions.has(revision)))) return;
+        refreshingNewsPoints = true;
+        const before = loadedMapRevision;
+        try {
+            const result = await adminClient.points(WORKER_URL, EVENT_NAME, getToken());
+            if (accessStopped || czyAdmin || adminBusy || (!force && popupOpen) || loadedMapRevision !== before || result.revision === before || seenMapRevisions.has(result.revision)) return;
+            rawPoints = result.points;
+            trackMapRevision(result.revision);
+            applyDrafts();
+            focusRequestedPoint();
+        } catch (error) { handleMapAccessError(error); }
+        finally { refreshingNewsPoints = false; }
+    }
+    async function locateNewsItem(item) {
+        if (item.categoryId !== EVENT_NAME) {
+            const target = new URLSearchParams({event:item.categoryId,focus:item.id});
+            window.location.assign(`map.html?${target}`);
+            return;
+        }
+        requestedFocus = item.id;
+        if (focusRequestedPoint()) return;
+        await updateNewsPoints(null,true);
+    }
+    let newsStarted = false, newsController = null;
+    function startNews() {
+        if (newsStarted || accessStopped || !window.startMapNews) return;
+        newsStarted = true;
+        newsController = window.startMapNews({host:byId('map-news'),userId:discordUserId,
+            read: since => accessStopped ? null : adminClient.news(WORKER_URL,EVENT_NAME,getToken(),since),
+            onRevision: updateNewsPoints,
+            onLocate: locateNewsItem,
+            onError: handleMapAccessError});
+    }
+
     let checkingAccess = null, renewOnRecheck = false;
     function recheckMapAccess(entering = false) {
         if (accessStopped || document.hidden) return;
@@ -2079,7 +2156,7 @@
     scheduleAccessCheck();
 
     if (!catalog) showMapError(() => location.reload());
-    else if (!category) spinner.style.display = 'none';
+    else if (!category) { spinner.style.display = 'none'; startNews(); }
     else {
         void uruchomMapę();
         if (progress) {
