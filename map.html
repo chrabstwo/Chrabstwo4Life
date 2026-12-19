@@ -605,6 +605,8 @@
         #admin-open-btn { margin-top: 8px; }
         #admin-section button { min-height: 36px; }
         #admin-section button:disabled { opacity: .5; cursor: not-allowed; }
+        #new-event-title[readonly] { color: #aab5c5; background: #202634; cursor: default; }
+        #new-category-id::placeholder { color: #8493a7; opacity: 1; }
         #map-notice { position: fixed; z-index: 1001; top: 68px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 24px); border: 1px solid #334155; background: #1e222d; padding: 8px 12px; color: #e2e8f0; border-radius: 7px; font: 13px sans-serif; text-align: center; }
         #map-error { position: fixed; z-index: 1000; top: 50%; left: 50%; transform: translate(-50%, -50%); width: max-content; max-width: calc(100vw - 24px); box-sizing: border-box; border: 1px solid #ef4444; border-radius: 8px; background: #1e222d; padding: 14px; color: #fff; font: 600 15px sans-serif; text-align: center; pointer-events: none; }
         #map-error button { margin-top: 8px; pointer-events: auto; }
@@ -732,19 +734,19 @@
             </div>
             <ul id="admin-catalog-list"></ul>
             <form id="admin-create-event" hidden>
-                <label for="new-event-id">ID wydarzenia</label>
-                <input id="new-event-id" name="id" type="text" required pattern="[a-z0-9_\-]+">
+                <label for="new-event-id">ID wydarzenia: <span id="admin-event-match" aria-live="polite" style="color:#aab5c5">Brak</span></label>
+                <input id="new-event-id" name="id" type="text" required autocomplete="off" maxlength="48">
                 <label for="new-event-title">Nazwa wydarzenia</label>
-                <input id="new-event-title" name="title" type="text" required>
+                <input id="new-event-title" name="title" type="text" required maxlength="100">
                 <label for="new-category-id">ID kategorii (adres mapy)</label>
-                <input id="new-category-id" name="categoryId" type="text" required pattern="[a-z0-9_\-]+">
+                <input id="new-category-id" name="categoryId" type="text" required placeholder="ozdoby2026" autocomplete="off" maxlength="48">
                 <label for="new-category-title">Nazwa kategorii</label>
-                <input id="new-category-title" name="categoryTitle" type="text" required>
+                <input id="new-category-title" name="categoryTitle" type="text" required maxlength="100">
                 <label for="new-category-kind">Rodzaj punktów</label>
                 <select id="new-category-kind" name="kind"><option value="collectible">Znajdźki</option><option value="npc">NPC</option><option value="story">Fabuła</option></select>
                 <label><input name="cloud" type="checkbox" checked> Synchronizuj postęp w chmurze</label>
                 <label><input name="makeDefault" type="checkbox"> Ustaw jako kategorię domyślną</label>
-                <button type="submit">Utwórz wydarzenie</button>
+                <button id="admin-event-submit" type="submit">Utwórz wydarzenie</button>
             </form>
         </div>
         <button id="admin-open-btn" hidden>Włącz tryb edycji</button>
@@ -1067,6 +1069,41 @@
     const createForm = byId('admin-create-event');
     const importFile = byId('admin-import-file');
     const sayCatalog = text => { byId('admin-catalog-status').textContent = text; };
+    const catalogIdValid = id => /^[a-z][a-z0-9_-]{1,47}$/.test(id) && !Object.hasOwn(Object.prototype,id);
+    const catalogNumbers = () => {
+        let next = 3;
+        return new Map((adminCatalogData?.events ?? []).map(group => [group.id, group.id === 'halloween2026' ? 1 : group.id === 'swieta2026' ? 2 : next++]));
+    };
+    function findCatalogEvent(value) {
+        const events = adminCatalogData?.events ?? [];
+        if (!/^\d+$/.test(value)) return events.find(group => group.id === value);
+        const numbers = catalogNumbers();
+        return events.find(group => String(numbers.get(group.id)) === value);
+    }
+    function catalogEventLabel(group) {
+        const icon = group.id === 'halloween2026' ? '🎃' : group.id === 'swieta2026' ? '🎄' : '';
+        return icon && !group.title.startsWith(icon) ? `${icon} ${group.title}` : group.title;
+    }
+    let eventTitleFilled = false, manualEventTitle = '';
+    function refreshCatalogForm(locked = catalogBusy || adminBusy || czyAdmin || draftFiles.size > 0) {
+        const controls = createForm.elements;
+        const value = String(controls.namedItem('id').value ?? '').trim();
+        const title = controls.namedItem('title');
+        const group = findCatalogEvent(value);
+        const match = byId('admin-event-match');
+        match.textContent = group ? catalogEventLabel(group) : 'Brak';
+        if (group) {
+            if (!eventTitleFilled) manualEventTitle = title.value ?? '';
+            title.value = group.title;
+        } else if (eventTitleFilled) title.value = manualEventTitle;
+        eventTitleFilled = !!group;
+        title.readOnly = !!group;
+        controls.namedItem('cloud').disabled = locked || controls.namedItem('kind').value === 'story';
+        const submit = byId('admin-event-submit');
+        submit.textContent = group ? 'Dodaj kategorię' : 'Utwórz wydarzenie';
+        submit.disabled = locked || (!!group && (adminClient.isHidden(group) || group.categories.length >= 20));
+        submit.title = group && adminClient.isHidden(group) ? 'Najpierw przywróć wydarzenie.' : group?.categories.length >= 20 ? 'Limit: 20 kategorii.' : '';
+    }
     function renderAdminCatalog() {
         const canImport = adminCatalogData?.needsImport === true;
         const editing = czyAdmin || draftFiles.size > 0;
@@ -1077,12 +1114,14 @@
         importFile.disabled = locked;
         createForm.hidden = !adminCatalogData || canImport;
         for (const control of createForm.elements) control.disabled = locked;
+        refreshCatalogForm(locked);
         catalogList.replaceChildren();
+        const numbers = catalogNumbers();
         for (const group of adminCatalogData?.events ?? []) {
             const row = document.createElement('li');
             const hidden = adminClient.isHidden(group);
             const action = hidden ? 'restore' : 'hide';
-            row.textContent = `${group.title} · ${hidden ? 'ukryte' : group.status === 'archive' ? 'archiwum' : 'aktywne'}`;
+            row.textContent = `ID: ${numbers.get(group.id)} · ${catalogEventLabel(group)} · ${hidden ? 'ukryte' : group.status === 'archive' ? 'archiwum' : 'aktywne'}`;
             const button = document.createElement('button');
             button.type = 'button';
             button.textContent = hidden ? 'Przywróć' : 'Ukryj';
@@ -1131,16 +1170,24 @@
         event.preventDefault();
         const form = new FormData(createForm);
         const text = key => String(form.get(key) ?? '').trim();
-        if (!text('title') || !text('categoryTitle')) { sayCatalog('Podaj nazwę wydarzenia i kategorii.'); return; }
+        if (!adminCatalogData || adminCatalogData.needsImport) return;
+        const eventId = text('id');
+        const group = findCatalogEvent(eventId);
+        const categoryId = text('categoryId');
+        if (!group && !catalogIdValid(eventId)) { sayCatalog('Wpisz numer istniejącego wydarzenia albo wolne ID nowego (np. ferie2027).'); return; }
+        if (!catalogIdValid(categoryId)) { sayCatalog('ID kategorii: 2–48 znaków, zaczyna się od małej litery; dalej małe litery, cyfry, - lub _.'); return; }
+        if (adminCatalogData.events.some(g => g.categories.some(cat => cat.id === categoryId))) { sayCatalog('To ID kategorii jest już zajęte. Wpisz inne.'); return; }
+        if (group && (adminClient.isHidden(group) || group.categories.length >= 20)) { sayCatalog('Przywróć wydarzenie lub sprawdź limit 20 kategorii.'); return; }
+        if ((!group && !text('title')) || !text('categoryTitle')) { sayCatalog(group ? 'Podaj nazwę kategorii.' : 'Podaj nazwę wydarzenia i kategorii.'); return; }
         void updateCatalog(token => adminClient.adminCatalog(WORKER_URL, token, {
-            revision: adminCatalogData.revision, action: 'create', id: text('id'), title: text('title'),
-            categoryId: text('categoryId'), categoryTitle: text('categoryTitle'), kind: text('kind'),
-            cloud: form.has('cloud'), makeDefault: form.has('makeDefault')
+            revision: adminCatalogData.revision, action: group ? 'add_category' : 'create', id: group?.id ?? eventId,
+            ...(!group ? {title: text('title')} : {}),
+            categoryId, categoryTitle: text('categoryTitle'), kind: text('kind'),
+            cloud: text('kind') !== 'story' && form.has('cloud'), makeDefault: form.has('makeDefault')
         }));
     };
-    createForm.elements.namedItem('kind').onchange = event => {
-        if (event.target.value === 'story') createForm.elements.namedItem('cloud').checked = false;
-    };
+    createForm.elements.namedItem('id').oninput = () => refreshCatalogForm();
+    createForm.elements.namedItem('kind').onchange = () => refreshCatalogForm();
     importFile.onchange = renderAdminCatalog;
     byId('admin-import-btn').onclick = () => {
         const file = importFile.files?.[0];
