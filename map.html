@@ -748,7 +748,6 @@
     <div class="menu-section admin-box" id="admin-section" hidden>
         <h4>Panel Administratora</h4>
         <button id="admin-catalog-btn" type="button" aria-expanded="false">Zarządzaj wydarzeniami</button>
-        <button id="map-news-sound" type="button" hidden>Sprawdź dźwięk powiadomień</button>
         <div id="admin-catalog-view" hidden>
             <div id="admin-catalog-status" class="admin-status" role="status" aria-live="polite"></div>
             <div id="admin-catalog-lock" class="admin-status" hidden>Zapisz lub usuń szkice zdjęć i wyłącz tryb edycji, aby zmienić katalog.</div>
@@ -802,7 +801,7 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="progress-client.js"></script>
 <script src="map-admin-client.js?v=5"></script>
-<script src="map-news.js?v=3"></script>
+<script src="map-news.js?v=5"></script>
 <script src="story-markers.js"></script>
 <script type="module">
     const WORKER_URL = "https://patient-star-01ba.frebcraft17.workers.dev";
@@ -2126,9 +2125,7 @@
     function startNews() {
         if (newsStarted || accessStopped || !window.startMapNews) return;
         newsStarted = true;
-        const soundButton = byId('map-news-sound');
-        soundButton.hidden = false;
-        newsController = window.startMapNews({host:byId('map-news'),soundButton,userId:discordUserId,
+        newsController = window.startMapNews({host:byId('map-news'),userId:discordUserId,
             read: since => accessStopped ? null : adminClient.news(WORKER_URL,EVENT_NAME,getToken(),since),
             onRevision: updateNewsPoints,
             onLocate: locateNewsItem,

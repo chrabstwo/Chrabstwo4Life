@@ -1,5 +1,5 @@
 /* Private map publication notifications, one timer per tab. */
-window.startMapNews = function ({host, soundButton, userId, read, onRevision, onLocate, onError}) {
+window.startMapNews = function ({host, userId, read, onRevision, onLocate, onError}) {
     const duration = 30000, maxVisible = 5;
     const key = `chrabstwo_map_news_v1:${userId}`;
     const idPattern = /^[1-9]\d{0,11}$/;
@@ -21,7 +21,6 @@ window.startMapNews = function ({host, soundButton, userId, read, onRevision, on
 
     let audio = null, audioNext = 0, pendingSounds = 0, soundRequested = false;
     const Context = window.AudioContext || window.webkitAudioContext;
-    if (soundButton && !Context) soundButton.disabled = true;
     function beep() {
         if (audio?.state !== 'running') return false;
         try {
@@ -30,7 +29,7 @@ window.startMapNews = function ({host, soundButton, userId, read, onRevision, on
             const start = Math.max(audio.currentTime + 0.015,audioNext);
             tone.type = 'sine'; tone.frequency.value = 880;
             volume.gain.setValueAtTime(0.0001,start);
-            volume.gain.exponentialRampToValueAtTime(0.24,start+0.012);
+            volume.gain.exponentialRampToValueAtTime(0.96,start+0.012);
             volume.gain.exponentialRampToValueAtTime(0.0001,start+0.19);
             tone.connect(volume); volume.connect(audio.destination);
             tone.start(start); tone.stop(start+0.2);
@@ -39,27 +38,20 @@ window.startMapNews = function ({host, soundButton, userId, read, onRevision, on
             return true;
         } catch { return false; }
     }
-    async function unlockSound(test = false) {
+    async function unlockSound() {
         soundRequested = true;
-        let played = false;
         try {
             if (!Context) return;
             audio ??= new Context();
             if (audio.state !== 'running') await audio.resume();
-            if (test && !pendingSounds) played = beep();
-            while (pendingSounds && beep()) { pendingSounds--; played = true; }
+            while (pendingSounds && beep()) pendingSounds--;
         } catch { /* The browser may require another direct interaction. */ }
-        finally {
-            if (test && soundButton) soundButton.textContent = played ? 'Odtwórz bip ponownie' : 'Dźwięk zablokowany — spróbuj ponownie';
-        }
     }
-    function onGesture(event) {
-        if (soundButton && (event.target === soundButton || soundButton.contains(event.target))) return;
+    function onGesture() {
         if (audio?.state !== 'running' || pendingSounds) void unlockSound();
     }
     document.addEventListener('click',onGesture,{capture:true,passive:true});
     document.addEventListener('keydown',onGesture,{capture:true});
-    soundButton?.addEventListener('click',() => { void unlockSound(true); });
 
     let active = !document.hidden && document.hasFocus();
     let activeSince = null, displayTimer;
