@@ -65,7 +65,7 @@
         .map-news-locate:hover { background: #253345; }
         .map-news-locate:focus-visible { outline: 2px solid #5eead4; }
         .map-news-locate svg { display: block; width: 14px; height: 19px; fill: currentColor; }
-        .map-news-timer { position: absolute; inset: auto 0 0; height: 2px; background: #00b894; transform-origin: left; transform: scaleX(var(--news-start,1)); animation: map-news-countdown var(--news-duration,10s) linear forwards; }
+        .map-news-timer { position: absolute; inset: auto 0 0; height: 2px; background: #00b894; transform-origin: left; transform: scaleX(var(--news-start,1)); animation: map-news-countdown var(--news-duration,30s) linear forwards; }
         @keyframes map-news-countdown { to { transform: scaleX(0); } }
         @media (prefers-reduced-motion: reduce) { .map-news-timer { animation: none; } }
 
@@ -748,6 +748,7 @@
     <div class="menu-section admin-box" id="admin-section" hidden>
         <h4>Panel Administratora</h4>
         <button id="admin-catalog-btn" type="button" aria-expanded="false">Zarządzaj wydarzeniami</button>
+        <button id="map-news-sound" type="button" hidden>Sprawdź dźwięk powiadomień</button>
         <div id="admin-catalog-view" hidden>
             <div id="admin-catalog-status" class="admin-status" role="status" aria-live="polite"></div>
             <div id="admin-catalog-lock" class="admin-status" hidden>Zapisz lub usuń szkice zdjęć i wyłącz tryb edycji, aby zmienić katalog.</div>
@@ -801,7 +802,7 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="progress-client.js"></script>
 <script src="map-admin-client.js?v=5"></script>
-<script src="map-news.js?v=2"></script>
+<script src="map-news.js?v=3"></script>
 <script src="story-markers.js"></script>
 <script type="module">
     const WORKER_URL = "https://patient-star-01ba.frebcraft17.workers.dev";
@@ -2125,7 +2126,9 @@
     function startNews() {
         if (newsStarted || accessStopped || !window.startMapNews) return;
         newsStarted = true;
-        newsController = window.startMapNews({host:byId('map-news'),userId:discordUserId,
+        const soundButton = byId('map-news-sound');
+        soundButton.hidden = false;
+        newsController = window.startMapNews({host:byId('map-news'),soundButton,userId:discordUserId,
             read: since => accessStopped ? null : adminClient.news(WORKER_URL,EVENT_NAME,getToken(),since),
             onRevision: updateNewsPoints,
             onLocate: locateNewsItem,

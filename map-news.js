@@ -1,6 +1,6 @@
 /* Private map publication notifications, one timer per tab. */
-window.startMapNews = function ({host, userId, read, onRevision, onLocate, onError}) {
-    const duration = 10000, maxVisible = 5;
+window.startMapNews = function ({host, soundButton, userId, read, onRevision, onLocate, onError}) {
+    const duration = 30000, maxVisible = 5;
     const key = `chrabstwo_map_news_v1:${userId}`;
     const idPattern = /^[1-9]\d{0,11}$/;
     const categoryPattern = /^[a-z][a-z0-9_-]{1,47}$/;
@@ -19,33 +19,47 @@ window.startMapNews = function ({host, userId, read, onRevision, onLocate, onErr
         catch { /* Some browsers restrict tab storage. */ }
     }
 
-    let audio = null, audioNext = 0;
-    function unlockSound() {
-        try {
-            const Context = window.AudioContext || window.webkitAudioContext;
-            if (!Context) return;
-            audio ??= new Context();
-            if (audio.state === 'suspended') void audio.resume().catch(() => {});
-        } catch { /* Browser audio is optional. */ }
-    }
+    let audio = null, audioNext = 0, pendingSounds = 0, soundRequested = false;
+    const Context = window.AudioContext || window.webkitAudioContext;
+    if (soundButton && !Context) soundButton.disabled = true;
     function beep() {
-        if (audio?.state !== 'running') return;
+        if (audio?.state !== 'running') return false;
         try {
             const tone = audio.createOscillator();
             const volume = audio.createGain();
             const start = Math.max(audio.currentTime + 0.015,audioNext);
             tone.type = 'sine'; tone.frequency.value = 880;
             volume.gain.setValueAtTime(0.0001,start);
-            volume.gain.exponentialRampToValueAtTime(0.055,start+0.02);
-            volume.gain.exponentialRampToValueAtTime(0.0001,start+0.12);
+            volume.gain.exponentialRampToValueAtTime(0.24,start+0.012);
+            volume.gain.exponentialRampToValueAtTime(0.0001,start+0.19);
             tone.connect(volume); volume.connect(audio.destination);
-            tone.start(start); tone.stop(start+0.125);
+            tone.start(start); tone.stop(start+0.2);
             tone.onended = () => { tone.disconnect(); volume.disconnect(); };
-            audioNext = start+0.2;
-        } catch { /* The toast remains available if audio cannot play. */ }
+            audioNext = start+0.25;
+            return true;
+        } catch { return false; }
     }
-    document.addEventListener('pointerdown',unlockSound,{passive:true});
-    document.addEventListener('keydown',unlockSound);
+    async function unlockSound(test = false) {
+        soundRequested = true;
+        let played = false;
+        try {
+            if (!Context) return;
+            audio ??= new Context();
+            if (audio.state !== 'running') await audio.resume();
+            if (test && !pendingSounds) played = beep();
+            while (pendingSounds && beep()) { pendingSounds--; played = true; }
+        } catch { /* The browser may require another direct interaction. */ }
+        finally {
+            if (test && soundButton) soundButton.textContent = played ? 'Odtwórz bip ponownie' : 'Dźwięk zablokowany — spróbuj ponownie';
+        }
+    }
+    function onGesture(event) {
+        if (soundButton && (event.target === soundButton || soundButton.contains(event.target))) return;
+        if (audio?.state !== 'running' || pendingSounds) void unlockSound();
+    }
+    document.addEventListener('click',onGesture,{capture:true,passive:true});
+    document.addEventListener('keydown',onGesture,{capture:true});
+    soundButton?.addEventListener('click',() => { void unlockSound(true); });
 
     let active = !document.hidden && document.hasFocus();
     let activeSince = null, displayTimer;
@@ -71,7 +85,6 @@ window.startMapNews = function ({host, userId, read, onRevision, onLocate, onErr
             locate.title = 'Pokaż na mapie';
             locate.innerHTML = '<svg viewBox="0 0 384 512" aria-hidden="true"><path d="M172.268 501.67C26.97 291.031 0 269.413 0 192 0 85.961 85.961 0 192 0s192 85.961 192 192c0 77.413-29.93 99.031-172.268 309.67a24 24 0 0 1-39.464 0zM192 272c44.183 0 80-35.817 80-80s-35.817-80-80-80-80 35.817-80 80 35.817 80 80 80z"/></svg>';
             locate.onclick = () => {
-                updateTime(); queue = queue.filter(candidate => candidate !== item); render();
                 void Promise.resolve(onLocate(item)).catch(() => {});
             };
             const progress = document.createElement('i');
@@ -89,7 +102,10 @@ window.startMapNews = function ({host, userId, read, onRevision, onLocate, onErr
         const next = !document.hidden && document.hasFocus();
         if (next === active) return;
         updateTime(); active = next; render();
-        if (active) void poll();
+        if (active) {
+            if (soundRequested && (audio?.state !== 'running' || pendingSounds)) void unlockSound();
+            void poll();
+        }
     }
     document.addEventListener('visibilitychange',activityChanged);
     window.addEventListener('focus',activityChanged);
@@ -109,9 +125,12 @@ window.startMapNews = function ({host, userId, read, onRevision, onLocate, onErr
             if (seen.size > 2000) seen.delete(seen.values().next().value);
             queue.push(...items.map(item => ({...item,at:batch.at,remaining:duration})));
             queue = queue.slice(0,300);
-            beep();
+            if (!beep()) pendingSounds = Math.min(pendingSounds+1,5);
         }
-        if (changed) render();
+        if (changed) {
+            if (pendingSounds && soundRequested) void unlockSound();
+            render();
+        }
     }
     let pollTimer, inFlight = false, stopped = false;
     async function poll() {
