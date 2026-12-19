@@ -7,14 +7,13 @@
 
     <script>
         const discordUserId = localStorage.getItem("discord_user_id");
-        const wygasniecie = localStorage.getItem("login_wygasa");
-        const teraz = new Date().getTime();
-
-        const hasMapSession = /^\d+$/.test(discordUserId || '') && Boolean(localStorage.getItem('discord_access_token')) && Number(wygasniecie) > teraz;
+        const wygasniecie = Number(localStorage.getItem("login_wygasa"));
+        const hasMapSession = /^\d+$/.test(discordUserId || '') && Boolean(localStorage.getItem('discord_access_token')) && Number.isFinite(wygasniecie) && wygasniecie > Date.now();
         if (!hasMapSession) {
             localStorage.removeItem("discord_user_id");
             localStorage.removeItem("discord_access_token");
             localStorage.removeItem("login_wygasa");
+            localStorage.removeItem("discord_token_expires_at");
             localStorage.removeItem("discord_display_name");
             window.location.replace("login.html" + window.location.search);
         }
@@ -794,7 +793,29 @@
     const WORKER_URL = "https://patient-star-01ba.frebcraft17.workers.dev";
     if (!hasMapSession) throw new Error('Brak sesji');
     const initialToken = localStorage.getItem('discord_access_token');
-    const getToken = () => localStorage.getItem('discord_user_id') === discordUserId && localStorage.getItem('discord_access_token') === initialToken ? initialToken : null;
+    const sessionMaxMs = 24 * 60 * 60 * 1000;
+    const sameSession = () => localStorage.getItem('discord_user_id') === discordUserId && localStorage.getItem('discord_access_token') === initialToken;
+    const tokenExpiry = () => {
+        const expires = Number(localStorage.getItem('discord_token_expires_at'));
+        return Number.isFinite(expires) && expires > 0 ? expires : Infinity;
+    };
+    const getToken = () => sameSession() && Date.now() < Math.min(Number(localStorage.getItem('login_wygasa')), tokenExpiry()) ? initialToken : null;
+    function renewMapSession() {
+        if (!getToken() || accessStopped) return;
+        // Only an authorized entry renews the idle window; Discord's own expiry cannot move.
+        localStorage.setItem('login_wygasa', String(Math.min(Date.now() + sessionMaxMs, tokenExpiry())));
+    }
+    let accessStopped = false;
+    function stopMapAccess(expired) {
+        if (accessStopped) return;
+        accessStopped = true;
+        if (!sameSession()) { window.location.reload(); return; }
+        clearSession();
+        sessionStorage.setItem('chrabstwo_login_message', expired
+            ? 'Sesja mapy lub Discorda wygasła. Zaloguj się ponownie.'
+            : 'Dostęp do mapy został cofnięty. Konto nie jest już na liście członków organizacji.');
+        window.location.replace('login.html' + window.location.search);
+    }
     const adminClient = window.mapAdminClient;
     async function currentMember() {
         const token = getToken();
@@ -808,11 +829,19 @@
             if ([401, 403].includes(response.status)) return { denied: true, expired: response.status === 401 };
             if (!response.ok) return null;
             const data = await response.json();
-            return data?.allowed === true ? data : { denied: true };
+            if (data?.allowed === false) return { denied: true };
+            return data?.allowed === true ? data : null;
         } catch { return null; }
         finally { clearTimeout(timer); }
     }
-    const membership = currentMember();
+    function applyAccessResult(member) {
+        if (member?.denied) stopMapAccess(member.expired === true);
+        return member;
+    }
+    const membership = currentMember().then(applyAccessResult);
+    function handleMapAccessError(error) {
+        if (error?.status === 401 || error?.status === 403) stopMapAccess(error.status === 401);
+    }
     const byId = id => document.getElementById(id);
     const notice = byId('map-notice');
     const tell = message => { notice.textContent = message; notice.hidden = !message; };
@@ -825,7 +854,9 @@
         retry.onclick = onRetry;
         mapError.hidden = false;
     }
-    const catalog = await adminClient.catalog(WORKER_URL, getToken()).catch(() => null);
+    const catalog = await adminClient.catalog(WORKER_URL, getToken()).catch(error => { handleMapAccessError(error); return null; });
+    if (accessStopped) throw new Error('Brak dostępu do mapy');
+    if (catalog) renewMapSession();
     const groups = catalog?.events ?? [];
     const categories = groups.flatMap(group => group.categories);
     const requested = new URLSearchParams(location.search).get('event');
@@ -869,12 +900,7 @@
     }
     let adminAllowed = false;
     void membership.then(member => {
-        if (member?.denied) {
-            clearSession();
-            if (member.expired) sessionStorage.setItem('chrabstwo_login_message', 'Sesja Discord wygasła. Zaloguj się ponownie.');
-            window.location.replace('login.html' + window.location.search);
-            return;
-        }
+        if (accessStopped || member?.denied) return;
         const displayName = member?.displayName || localStorage.getItem('discord_display_name');
         if (displayName) { byId('discord-display-name').textContent = displayName; byId('discord-display-name').hidden = false; }
         adminAllowed = member?.isAdmin === true;
@@ -904,7 +930,7 @@
         }
     }
     function clearSession() {
-        for (const key of ['discord_user_id', 'discord_access_token', 'login_wygasa', 'discord_display_name']) localStorage.removeItem(key);
+        for (const key of ['discord_user_id', 'discord_access_token', 'login_wygasa', 'discord_token_expires_at', 'discord_display_name']) localStorage.removeItem(key);
     }
     window.wylogujSie = function(event) {
         event.stopPropagation();
@@ -1619,7 +1645,11 @@
         retry.disabled = true;
         try {
             rawPoints = (await adminClient.points(WORKER_URL, EVENT_NAME, getToken())).points;
-        } catch { showMapError(() => void uruchomMapę()); return; }
+        } catch (error) {
+            handleMapAccessError(error);
+            if (!accessStopped) showMapError(() => void uruchomMapę());
+            return;
+        }
         finally { retry.disabled = false; spinner.style.display = 'none'; }
         pointsLoaded = true;
         mapError.hidden = true;
@@ -2023,6 +2053,29 @@
         }
         if (tymczasowyCelownik) { map.removeLayer(tymczasowyCelownik); tymczasowyCelownik = null; }
     });
+
+    let checkingAccess = null, renewOnRecheck = false;
+    function recheckMapAccess(entering = false) {
+        if (accessStopped || document.hidden) return;
+        renewOnRecheck ||= entering;
+        if (!checkingAccess) {
+            checkingAccess = currentMember().then(member => {
+                applyAccessResult(member);
+                if (renewOnRecheck && member?.allowed === true) renewMapSession();
+            }).finally(() => { checkingAccess = null; renewOnRecheck = false; });
+        }
+        return checkingAccess;
+    }
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) void recheckMapAccess(); });
+    window.addEventListener('pageshow', event => { if (event.persisted) void recheckMapAccess(true); });
+    function scheduleAccessCheck() {
+        if (accessStopped) return;
+        setTimeout(async () => {
+            await recheckMapAccess();
+            scheduleAccessCheck();
+        }, 60000);
+    }
+    scheduleAccessCheck();
 
     if (!catalog) showMapError(() => location.reload());
     else if (!category) spinner.style.display = 'none';

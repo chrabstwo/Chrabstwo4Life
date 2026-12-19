@@ -217,6 +217,7 @@
     const fragment = new URLSearchParams(window.location.hash.substring(1));
     const accessToken = fragment.get("access_token");
     const stateKey = 'chrabstwo_discord_oauth_state';
+    const sessionMaxMs = 24 * 60 * 60 * 1000;
     const tokenOptions = token => ({ headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', credentials: 'omit', redirect: 'error' });
 
     if (accessToken) {
@@ -227,13 +228,19 @@
             pokazBladLogowania('Nie udało się potwierdzić logowania Discord. Zaloguj się ponownie.');
         } else {
             pokażLoader('Pobieranie danych użytkownika z Discorda...');
-            zweryfikujIWejdz(accessToken);
+            const tokenSeconds = Number(fragment.get('expires_in'));
+            const now = Date.now();
+            const tokenExpiry = Number.isFinite(tokenSeconds) && tokenSeconds > 0 ? now + tokenSeconds * 1000 : null;
+            zweryfikujIWejdz(accessToken, Math.min(now + sessionMaxMs, tokenExpiry ?? Infinity), tokenExpiry);
         }
     } else {
         const savedToken = localStorage.getItem('discord_access_token');
-        if (savedToken) {
+        const savedExpiry = Number(localStorage.getItem('login_wygasa'));
+        if (savedToken && Number.isFinite(savedExpiry) && savedExpiry > Date.now()) {
             pokażLoader('Sprawdzanie uprawnień w bazie organizacji...');
-            zweryfikujIWejdz(savedToken);
+            zweryfikujIWejdz(savedToken, savedExpiry);
+        } else if (savedToken) {
+            wylogujIBlad('Sesja mapy wygasła. Zaloguj się ponownie przez Discorda.');
         }
     }
 
@@ -252,7 +259,7 @@
         }, 300);
     });
 
-    async function zweryfikujIWejdz(token) {
+    async function zweryfikujIWejdz(token, expiresAt, tokenExpiry) {
         loaderText.innerText = "Weryfikacja uprawnień członka organizacji...";
 
         try {
@@ -268,10 +275,12 @@
                 if (!identity.ok) throw new Error('Błąd weryfikacji Discord');
                 const user = await identity.json();
                 if (!/^\d+$/.test(user.id || '')) throw new Error('Nieprawidłowe ID Discord');
-                const zaGodzine = new Date().getTime() + (60 * 60 * 1000);
+                if (expiresAt <= Date.now()) { wylogujIBlad('Sesja mapy wygasła. Zaloguj się ponownie przez Discorda.'); return; }
                 localStorage.setItem('discord_user_id', user.id);
                 localStorage.setItem('discord_access_token', token);
-                localStorage.setItem('login_wygasa', zaGodzine);
+                localStorage.setItem('login_wygasa', String(expiresAt));
+                if (Number.isFinite(tokenExpiry)) localStorage.setItem('discord_token_expires_at', String(tokenExpiry));
+                else if (tokenExpiry === null) localStorage.removeItem('discord_token_expires_at');
                 localStorage.setItem('discord_display_name', typeof data.displayName === 'string' && data.displayName.trim() ? data.displayName.trim() : user.global_name || user.username || '');
 
                 loaderText.innerText = "Zalogowano pomyślnie! Ładowanie mapy...";
@@ -280,11 +289,11 @@
                     sessionStorage.removeItem("chrabstwo_return_event");
                     window.location.replace(eventId ? `map.html?event=${encodeURIComponent(eventId)}` : "map.html");
                 }, 1000);
-            } else {
+            } else if (data.allowed === false) {
                 wylogujIBlad("Odmowa dostępu: Twoje konto nie posiada wymaganej rangi 'Członek org' na serwerze Discord.");
-            }
+            } else throw new Error('Nieprawidłowa odpowiedź weryfikacji');
         } catch (err) {
-            wylogujIBlad("Błąd połączenia z serwerem weryfikacji.");
+            pokazBladLogowania('Błąd połączenia z serwerem weryfikacji. Spróbuj ponownie.');
         }
     }
 
@@ -308,6 +317,7 @@
         localStorage.removeItem("discord_user_id");
         localStorage.removeItem("discord_access_token");
         localStorage.removeItem("login_wygasa");
+        localStorage.removeItem("discord_token_expires_at");
         localStorage.removeItem("discord_display_name");
         pokazBladLogowania(tekst);
     }
