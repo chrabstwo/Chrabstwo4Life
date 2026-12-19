@@ -537,6 +537,8 @@
         .admin-point-actions .admin-delete-point { background: #b91c1c; }
         .admin-point-actions .admin-delete-point:hover { background: #dc2626; }
         .admin-missing-ids { margin: 2px 0 8px; color: #facc15; font-size: 11px; overflow-wrap: anywhere; }
+        #admin-publish-progress-wrap { margin: 6px 0 10px; color: #cbd5e1; font-size: 12px; }
+        #admin-publish-progress { display: block; width: 100%; height: 8px; margin-top: 4px; accent-color: #00b894; }
         .admin-box button:disabled, .admin-save-point:disabled { opacity:.55; cursor:not-allowed; }
         .popup-img {
             max-width: 100%;
@@ -751,6 +753,10 @@
         </div>
         <button id="admin-open-btn" hidden>Włącz tryb edycji</button>
         <div id="admin-status" class="admin-status" role="status" aria-live="polite"></div>
+        <div id="admin-publish-progress-wrap" hidden>
+            <label id="admin-publish-progress-label" for="admin-publish-progress">Dodawanie znajdziek: 0/0</label>
+            <progress id="admin-publish-progress" value="0" max="1"></progress>
+        </div>
         <div id="admin-logged-view" hidden>
             <button id="admin-close-btn" style="background: #475569; margin-bottom: 8px;">Wyłącz tryb edycji</button>
             <div style="font-size: 11px; color: #94a3b8; margin-bottom: 4px;">Koszyk zmian dla: <b id="current-json-label" style="color:#00b894;"></b></div>
@@ -771,7 +777,7 @@
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="progress-client.js"></script>
-<script src="map-admin-client.js?v=3"></script>
+<script src="map-admin-client.js?v=4"></script>
 <script src="story-markers.js"></script>
 <script type="module">
     const WORKER_URL = "https://patient-star-01ba.frebcraft17.workers.dev";
@@ -1690,8 +1696,12 @@
             ...Object.keys(pendingDeletes).filter(key => !samePoint(pendingDeletes[key], basePoint(key)))
         ];
     }
-    function pendingImageBytes(exceptKey) {
-        return [...draftFiles].reduce((sum, [key, file]) => key === exceptKey || Object.hasOwn(pendingDeletes, key) ? sum : sum + file.blob.size, 0);
+    function renderPublishProgress(done, total) {
+        const bar = byId('admin-publish-progress');
+        byId('admin-publish-progress-wrap').hidden = !total;
+        bar.max = total || 1;
+        bar.value = done;
+        byId('admin-publish-progress-label').textContent = `Dodawanie znajdziek: ${done}/${total}`;
     }
     byId('admin-copy-btn').onclick = async () => {
         const stale = conflictWithDrafts();
@@ -1706,13 +1716,13 @@
         const deleteIds = Object.keys(pendingDeletes);
         const lost = [...missingFiles].filter(key => !Object.hasOwn(pendingDeletes, key) && !draftFiles.has(key));
         if (lost.length) { sayAdmin(`Dodaj ponownie zdjęcia do punktów ${lost.join(', ')} albo zapisz ich edycję bez pliku.`); return; }
-        if (pendingImageBytes() > adminClient.maxBatch) { sayAdmin('Łączny rozmiar zdjęć przekracza 4 MiB.'); return; }
-        if ([...draftFiles.keys()].filter(key => !Object.hasOwn(pendingDeletes, key)).length > adminClient.maxFiles) { sayAdmin('Zapisz maksymalnie 20 zdjęć naraz.'); return; }
+        const draftCount = Object.keys(modyfikowaneElementy).filter(key => !Object.hasOwn(pendingDeletes, key)).length;
+        renderPublishProgress(0, draftCount);
         adminBusy = true;
         map.closePopup();
         showLocationConflicts([]);
         odswiezPanelAdmina();
-        sayAdmin('Zapisywanie punktów i zdjęć…');
+        sayAdmin('Sprawdzanie zmian…');
         try {
             let result;
             for (let attempt = 0; attempt < 2; attempt++) {
@@ -1722,14 +1732,28 @@
                 const stale = conflictWithDrafts();
                 if (stale.length) throw new Error(`Punkty ${stale.join(', ')} zmieniły się od rozpoczęcia edycji. Cofnij ich usunięcie lub usuń nieaktualne szkice i nanieś zmiany ponownie.`);
                 const points = pointsToSave();
-                const images = await Promise.all(wszystkieElementyDane.flatMap(point => {
-                    const key = renderedKeys.get(point);
-                    const uploaded = draftFiles.get(key);
-                    return uploaded ? [adminClient.encode(key, uploaded.blob)] : [];
-                }));
                 const sendingRevision = adminRevision;
+                const keys = wszystkieElementyDane.map(point => renderedKeys.get(point));
+                const hasUploads = keys.some(key => draftFiles.has(key));
+                if (hasUploads && latest.streamUploads !== true) throw new Error('Najpierw wdróż Workera z obsługą nowej wysyłki zdjęć.');
                 try {
-                    result = await adminClient.request(WORKER_URL, EVENT_NAME, getToken(), { revision: sendingRevision, points, images, deleteIds });
+                    if (hasUploads) {
+                        await adminClient.request(WORKER_URL, EVENT_NAME, getToken(), { revision: sendingRevision, points, images: [], deleteIds, checkOnly: true });
+                    }
+                    let done = 0;
+                    for (let i = 0; i < keys.length; i++) {
+                        const key = keys[i];
+                        if (!Object.hasOwn(modyfikowaneElementy, key)) continue;
+                        const file = draftFiles.get(key);
+                        if (file) {
+                            if (!file.uploadedKey) file.uploadedKey = await adminClient.uploadImage(WORKER_URL, EVENT_NAME, getToken(), file.blob);
+                            points[i].imageKey = file.uploadedKey;
+                            delete points[i].img;
+                        }
+                        renderPublishProgress(++done, draftCount);
+                    }
+                    sayAdmin('Zapisywanie zmian w bazie…');
+                    result = await adminClient.request(WORKER_URL, EVENT_NAME, getToken(), { revision: sendingRevision, points, images: [], deleteIds });
                     break;
                 } catch (error) {
                     if (error.status !== 409 || attempt) throw error;
@@ -1758,7 +1782,7 @@
             } else {
                 sayAdmin(`${error.message} Szkice zachowano.`);
             }
-        } finally { adminBusy = false; odswiezPanelAdmina(); }
+        } finally { renderPublishProgress(0, 0); adminBusy = false; odswiezPanelAdmina(); }
     };
     window.addEventListener('beforeunload', event => {
         if (!draftFiles.size && !imageEditor?.blob && !adminBusy && !catalogBusy) return;
@@ -1791,8 +1815,6 @@
         const existingFile = draftFiles.get(id);
         const img = url.value.trim();
         if (!blob && img && !safeImage(img)) { tell('Podaj poprawny adres zdjęcia (HTTP/HTTPS).'); return; }
-        if (blob && pendingImageBytes(id) + blob.size > adminClient.maxBatch) { tell('Łączny rozmiar zdjęć w koszyku nie może przekroczyć 4 MiB.'); return; }
-        if (blob && !draftFiles.has(String(id)) && draftFiles.size >= adminClient.maxFiles) { tell('W koszyku może być maksymalnie 20 zdjęć.'); return; }
         obj.desc = root.querySelector('#admin-desc').value.trim();
         obj.imageKey = !blob && !keepFile ? imageEditor.imageKey : '';
         obj.img = blob || keepFile || obj.imageKey ? '' : img;
@@ -1875,7 +1897,6 @@
             try {
                 const blob = await adminClient.checkFile(selected);
                 if (request !== revision || editor !== imageEditor) return;
-                if (pendingImageBytes(key) + blob.size > adminClient.maxBatch) throw new Error('Łączny limit zdjęć w koszyku to 4 MiB.');
                 if (objectUrl) URL.revokeObjectURL(objectUrl);
                 objectUrl = URL.createObjectURL(blob);
                 editor.blob = blob;

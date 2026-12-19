@@ -1,8 +1,6 @@
 /* Admin image validation and Worker transport. No GitHub credentials in the browser. */
 window.mapAdminClient = (() => {
-    const maxImage = 1024 * 1024;
-    const maxBatch = 4 * 1024 * 1024;
-    const maxFiles = 20;
+    const maxImage = 5 * 1024 * 1024;
     const imageTypes = ['image/png', 'image/jpeg', 'image/webp'];
     const guessType = bytes => {
         const at = (offset, pattern) => pattern.every((n, i) => bytes[offset + i] === n);
@@ -12,7 +10,7 @@ window.mapAdminClient = (() => {
         return '';
     };
     async function checkFile(file) {
-        if (!file?.size || file.size > maxImage) throw new Error('Zdjęcie musi mieć nie więcej niż 1 MiB.');
+        if (!file?.size || file.size > maxImage) throw new Error('Zdjęcie musi mieć nie więcej niż 5 MiB.');
         const type = guessType(new Uint8Array(await file.slice(0, 16).arrayBuffer()));
         if (!type || (file.type && file.type !== type && file.type !== 'application/octet-stream')) {
             throw new Error('Wybierz prawidłowy plik PNG, JPEG lub WebP.');
@@ -27,12 +25,6 @@ window.mapAdminClient = (() => {
         finally { URL.revokeObjectURL(url); }
         return blob;
     }
-    async function encode(id, blob) {
-        const bytes = new Uint8Array(await blob.arrayBuffer());
-        let binary = '';
-        for (let offset = 0; offset < bytes.length; offset += 16384) binary += String.fromCharCode(...bytes.subarray(offset, offset + 16384));
-        return { id: String(id), type: blob.type, data: btoa(binary) };
-    }
     function safeImage(value, base = location.href) {
         if (typeof value !== 'string' || !value.trim()) return '';
         try {
@@ -44,18 +36,22 @@ window.mapAdminClient = (() => {
     }
     const hasRevision = value => (typeof value === 'string' && value.length > 0) || Number.isSafeInteger(value);
     const isHidden = group => group.status === 'hidden' || group.hidden === true;
-    async function transport(base, path, token, { body, fetcher = fetch, blob = false, signal } = {}) {
+    async function transport(base, path, token, { body, upload, fetcher = fetch, blob = false, signal } = {}) {
         const signIn = 'Sesja Discord wygasła. Zaloguj się ponownie.';
         if (!token) throw Object.assign(new Error(signIn), { status: 401 });
         const controller = new AbortController();
         const abort = () => controller.abort();
         if (signal?.aborted) abort();
         else signal?.addEventListener('abort', abort, { once: true });
-        const timer = setTimeout(abort, body === undefined ? 15000 : 60000);
+        const timer = setTimeout(abort, upload ? 180000 : body === undefined ? 15000 : 60000);
         try {
             const headers = { Authorization: `Bearer ${token}` };
             const options = { cache: 'no-store', credentials: 'omit', redirect: 'error', headers, signal: controller.signal };
-            if (body !== undefined) {
+            if (upload) {
+                headers['Content-Type'] = upload.type;
+                options.method = 'POST';
+                options.body = upload;
+            } else if (body !== undefined) {
                 headers['Content-Type'] = 'application/json';
                 options.method = 'POST';
                 options.body = JSON.stringify(body);
@@ -72,7 +68,9 @@ window.mapAdminClient = (() => {
                     401: signIn,
                     403: 'Brak uprawnień do tej operacji.',
                     409: 'Stan w bazie zmienił się. Otwórz panel ponownie, aby pobrać aktualną wersję.',
-                    413: 'Przekroczono dopuszczalny rozmiar publikacji.'
+                    413: upload ? 'Zdjęcie przekracza limit 5 MiB.' : 'Przekroczono dopuszczalny rozmiar listy punktów.',
+                    429: 'Limit zapisu Cloudflare lub Discorda. Odczekaj chwilę i spróbuj ponownie.',
+                    503: 'Baza chwilowo nie jest gotowa. Spróbuj ponownie za chwilę.'
                 };
                 throw Object.assign(new Error(messages[response.status] || `Nie udało się wykonać operacji (HTTP ${response.status}).`), { status: response.status });
             }
@@ -109,10 +107,17 @@ window.mapAdminClient = (() => {
     async function request(base, categoryId, token, body, fetcher = fetch) {
         return validatePoints(await transport(base, `/map/admin/event/${encodeURIComponent(categoryId)}`, token, { body, fetcher }), body !== undefined);
     }
+    async function uploadImage(base, categoryId, token, upload, fetcher = fetch) {
+        if (!upload || !imageTypes.includes(upload.type) || !upload.size || upload.size > maxImage) throw new Error('Wybierz plik PNG, JPG lub WebP do 5 MiB.');
+        const result = await transport(base, `/map/admin/image/${encodeURIComponent(categoryId)}`, token, { upload, fetcher });
+        const prefix = `images/${categoryId}/`;
+        if (typeof result?.key !== 'string' || !result.key.startsWith(prefix) || !/^u\d{17,22}-[a-f0-9]{64}\.(?:png|jpg|webp)$/.test(result.key.slice(prefix.length))) throw invalid();
+        return result.key;
+    }
     async function image(base, key, token, signal, fetcher = fetch) {
         const result = await transport(base, `/map/image?key=${encodeURIComponent(key)}`, token, { blob: true, signal, fetcher });
         if (!imageTypes.includes(result.type) || !result.size) throw invalid();
         return result;
     }
-    return { checkFile, encode, safeImage, catalog, adminCatalog, importCatalog, points, request, image, isHidden, maxImage, maxBatch, maxFiles, imageTypes };
+    return { checkFile, uploadImage, safeImage, catalog, adminCatalog, importCatalog, points, request, image, isHidden, maxImage, imageTypes };
 })();
