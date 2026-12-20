@@ -84,7 +84,15 @@ window.startMapNews = function ({host, userId, read, onRevision, onLocate, onErr
             progress.setAttribute('aria-hidden','true');
             progress.style.setProperty('--news-start',String(item.remaining/duration));
             progress.style.setProperty('--news-duration',`${item.remaining}ms`);
-            card.append(title,locate,progress); host.append(card);
+            const text = document.createElement('div');
+            text.append(title);
+            if (typeof item.authorDisplayName === 'string' && item.authorDisplayName.trim()) {
+                const author = document.createElement('small');
+                author.className = 'map-news-author';
+                author.textContent = item.authorDisplayName.trim().slice(0,100);
+                text.append(author);
+            }
+            card.append(text,locate,progress); host.append(card);
         }
         activeSince = performance.now();
         displayTimer = setTimeout(() => { updateTime(); render(); },Math.max(1,Math.ceil(Math.min(...queue.slice(0,maxVisible).map(item=>item.remaining)))));

@@ -60,7 +60,8 @@
         #map-news { position: fixed; right: 20px; bottom: 20px; z-index: 1100; width: min(280px, calc(100vw - 40px)); max-height: 90dvh; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #53647a #1e222d; display: grid; gap: 7px; }
         @media (max-width: 600px) { #map-news { right: 12px; top: 68px; bottom: auto; max-height: 38dvh; } }
         .map-news-card { position: relative; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 10px; overflow: hidden; padding: 10px 10px 12px 12px; border: 1px solid #2a2e3d; border-radius: 9px; background: #1e222d; color: #e2e8f0; font: 13px sans-serif; box-shadow: 0 4px 12px #0005; }
-        .map-news-card strong { display: block; overflow-wrap: anywhere; }
+        .map-news-card strong, .map-news-author { display: block; overflow-wrap: anywhere; }
+        .map-news-author { margin-top: 3px; color: #94a3b8; }
         .map-news-locate { display: grid; place-items: center; width: 32px; height: 32px; padding: 6px; border: 1px solid #39475a; border-radius: 7px; background: #141720; color: #00b894; cursor: pointer; }
         .map-news-locate:hover { background: #253345; }
         .map-news-locate:focus-visible { outline: 2px solid #5eead4; }
@@ -801,7 +802,7 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="progress-client.js"></script>
 <script src="map-admin-client.js?v=5"></script>
-<script src="map-news.js?v=5"></script>
+<script src="map-news.js?v=6"></script>
 <script src="story-markers.js"></script>
 <script type="module">
     const WORKER_URL = "https://patient-star-01ba.frebcraft17.workers.dev";
