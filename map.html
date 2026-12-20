@@ -1297,6 +1297,7 @@
         try {
             const result = await adminClient.request(WORKER_URL, EVENT_NAME, getToken());
             rawPoints = result.points;
+            pointEditorAuthors = result.editorAuthors ?? {};
             trackMapRevision(result.revision);
             retiredIds = new Set(result.deletedIds ?? []);
             adminRevision = result.revision;
@@ -1421,6 +1422,16 @@
     };
 
     const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+    const getPointAddedDate = new Intl.DateTimeFormat('pl-PL', {
+        timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'
+    });
+    let pointEditorAuthors = {};
+    function pointCredit(key) {
+        const author = pointEditorAuthors[key];
+        const timestamp = typeof author?.addedAt === 'string' ? Date.parse(author.addedAt) : NaN;
+        return `<div>Dodane przez: <b>${esc(author?.displayName || 'Brak danych')}</b></div>
+            <div>Data: <b>${Number.isFinite(timestamp) ? esc(getPointAddedDate.format(timestamp)) : 'Brak danych'}</b></div>`;
+    }
     const safeImage = value => adminClient.safeImage(value);
     const keyOf = (point, index) => String(point.id ?? (index + 1));
     const positiveId = value => Number.isSafeInteger(Number(value)) && /^[1-9]\d*$/.test(String(value));
@@ -1475,7 +1486,7 @@
             const popupContent = `
                 <div class="popup-box">
                     <div style="font-size: 13px; color: #f8fafc; margin-bottom: ${czyAdmin ? 2 : 6}px;"><b>${storyStyle ? esc(storyStyle.nazwa) : `Znajdźka #${esc(displayNumber(item, idVal))}`}</b></div>
-                    ${czyAdmin ? `<div style="font-size: 11px; color: #94a3b8; margin-bottom: 6px;">Y: <b>${esc(item.y)}</b>, X: <b>${esc(item.x)}</b></div>` : ''}
+                    ${czyAdmin ? `<div style="font-size: 11px; color: #94a3b8; margin-bottom: 6px;"><div>Y: <b>${esc(item.y)}</b>, X: <b>${esc(item.x)}</b></div>${pointCredit(draftKey)}</div>` : ''}
                     ${descHtml}
                     ${imgHtml}
                     ${przyciskiHtml}
@@ -1553,6 +1564,7 @@
         const priorIds = new Set(rawPoints.map(keyOf));
         for (const key of keys) if (!priorIds.has(key)) externalPointIds.add(key);
         rawPoints = result.points;
+        pointEditorAuthors = result.editorAuthors ?? {};
         trackMapRevision(result.revision);
         adminRevision = result.revision;
         seenAdminRevisions.add(adminRevision);
