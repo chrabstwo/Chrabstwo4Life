@@ -594,7 +594,7 @@
         .progress-filter-row.shared label { gap: 5px; white-space: nowrap; }
         .progress-filter-row input { accent-color: #00b894; width: 16px; height: 16px; cursor: pointer; flex: 0 0 16px; }
         .marker-wspolne-brak { opacity: 0.5; }
-        .marker-wspolne-zebrana { opacity: 1; }
+        .leaflet-marker-icon.marker-wspolne-zebrana { opacity: 1 !important; }
         .marker-zebrany-cukierki {
             opacity: 0.25;
             filter: grayscale(100%);
@@ -1429,13 +1429,16 @@
         }
         if (kolorEdycji) kolor = kolorEdycji;
 
+        const pelneKrycie = niebieskaObwodka && jestZebrana;
+        const wyciecie = pelneKrycie ? '' : 'M192 272c44.183 0 80-35.817 80-80s-35.817-80-80-80-80 35.817-80 80 35.817 80 80 80z';
         const pinSvg = `
             <svg width="30" height="42" viewBox="0 0 384 512" xmlns="http://www.w3.org/2000/svg">
-                <path fill="${kolor}" stroke="${niebieskaObwodka ? '#3b82f6' : '#ffffff'}" stroke-width="20" d="M172.268 501.67C26.97 291.031 0 269.413 0 192 0 85.961 85.961 0 192 0s192 85.961 192 192c0 77.413-26.97 99.031-172.268 309.67-9.535 13.774-29.93 13.773-39.464 0zM192 272c44.183 0 80-35.817 80-80s-35.817-80-80-80-80 35.817-80 80 35.817 80 80 80z"/>
+                <path fill="${kolor}" stroke="${niebieskaObwodka ? '#3b82f6' : '#ffffff'}" stroke-width="20" d="M172.268 501.67C26.97 291.031 0 269.413 0 192 0 85.961 85.961 0 192 0s192 85.961 192 192c0 77.413-26.97 99.031-172.268 309.67-9.535 13.774-29.93 13.773-39.464 0z${wyciecie}"/>
+                ${pelneKrycie ? '<circle cx="192" cy="192" r="75" fill="#087661"/>' : ''}
             </svg>
         `;
         let klasaIkony = `custom-google-pin ${offset}`;
-        if (niebieskaObwodka && jestZebrana) {
+        if (pelneKrycie) {
             klasaIkony += ' marker-wspolne-zebrana';
         } else if (isShared && czyNieMam && !jestZebrana) {
             klasaIkony += ' marker-wspolne-brak';
@@ -1522,7 +1525,7 @@
             const storyStyle = isStory ? window.storyMarkerStyle(item.type) : null;
             const offset = overlappingPair?.[0] === draftKey ? 'conflict-pin-left' : overlappingPair?.[1] === draftKey ? 'conflict-pin-right' : '';
             const icon = storyStyle && !editingColor ? L.divIcon({ className: 'custom-vector-icon', html: storyStyle.svg, iconSize: [38,38], iconAnchor: [19,19], popupAnchor: [0,-19] }) : stwórzIkonę(jestZebrana, editingColor, czyNieMam, offset, borrowed || (foreignShared && jestZebrana));
-            const marker = L.marker([item.y, item.x], { icon });
+            const marker = L.marker([item.y, item.x], { icon, ...(borrowed || (foreignShared && jestZebrana) ? {opacity:1} : {}) });
             marker.chrabstwoItem = item;
 
             let przyciskiHtml = '';
