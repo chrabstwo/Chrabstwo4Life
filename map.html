@@ -746,7 +746,7 @@
     </div>
 
     <div class="menu-section admin-box" id="admin-section" hidden>
-        <h4>Panel Administratora</h4>
+        <h4 id="map-editor-heading">Panel Administratora</h4>
         <button id="admin-catalog-btn" type="button" aria-expanded="false">Zarządzaj wydarzeniami</button>
         <div id="admin-catalog-view" hidden>
             <div id="admin-catalog-status" class="admin-status" role="status" aria-live="polite"></div>
@@ -912,15 +912,27 @@
         note.textContent = catalog ? 'Brak dostępnych kategorii' : 'Katalog niedostępny';
         menu.append(note);
     }
-    let adminAllowed = false;
-    void membership.then(member => {
+    let adminAllowed = false, groupEditor = false;
+    function applyEditorPermissions(member) {
         if (accessStopped || member?.denied) return;
         const displayName = member?.displayName || localStorage.getItem('discord_display_name');
-        if (displayName) { byId('discord-display-name').textContent = displayName; byId('discord-display-name').hidden = false; }
-        adminAllowed = member?.isAdmin === true;
-        byId('admin-section').hidden = !adminAllowed;
+        if (member?.allowed) {
+            const knownGroups = {ozdoby2026:1,ozdoby22026:2,ozdoby32026:3};
+            const groups = Array.isArray(member.decorationGroups) ? member.decorationGroups.filter(group =>
+                group && Object.hasOwn(knownGroups,group.category) && knownGroups[group.category] === group.number) : [];
+            adminAllowed = member.isAdmin === true;
+            groupEditor = Boolean(category && groups.some(group => group.category === EVENT_NAME));
+            if (displayName) {
+                byId('discord-display-name').textContent = [displayName,...groups.map(group=>`Ozdoby grupa ${group.number}`)].join(' · ');
+                byId('discord-display-name').hidden = false;
+            }
+        } else if (displayName && byId('discord-display-name').hidden) {
+            byId('discord-display-name').textContent = displayName;
+            byId('discord-display-name').hidden = false;
+        }
         odswiezPanelAdmina();
-    });
+    }
+    void membership.then(applyEditorPermissions);
     byId('current-json-label').textContent = category?.title ?? '';
     byId('counter-box').hidden = !category || isStory;
     byId('counter-progress').hidden = isStory;
@@ -1260,7 +1272,13 @@
     };
 
     function odswiezPanelAdmina() {
-        byId('admin-open-btn').hidden = czyAdmin || !pointsLoaded;
+        const canEdit = adminAllowed || groupEditor;
+        byId('admin-section').hidden = !canEdit;
+        byId('map-editor-heading').textContent = adminAllowed ? 'Panel Administratora' : 'Edycja mapy';
+        catalogButton.hidden = !adminAllowed;
+        if (!adminAllowed) catalogView.hidden = true;
+        if (!canEdit && czyAdmin && !adminBusy) { byId('admin-close-btn').onclick(); return; }
+        byId('admin-open-btn').hidden = !canEdit || czyAdmin || !pointsLoaded;
         byId('admin-open-btn').disabled = adminBusy || catalogBusy;
         byId('admin-logged-view').hidden = !czyAdmin;
         byId('admin-close-btn').disabled = adminBusy;
@@ -1271,7 +1289,7 @@
         if (czyAdmin) odswiezKoszykZmian();
     }
     byId('admin-open-btn').onclick = async () => {
-        if (!adminAllowed || !pointsLoaded || czyAdmin || adminBusy || catalogBusy) return;
+        if (!(adminAllowed || groupEditor) || !pointsLoaded || czyAdmin || adminBusy || catalogBusy) return;
         adminBusy = true;
         sayAdmin('Wczytywanie aktualnej wersji z bazy…');
         odswiezPanelAdmina();
@@ -2139,6 +2157,7 @@
         if (!checkingAccess) {
             checkingAccess = currentMember().then(member => {
                 applyAccessResult(member);
+                if (member?.allowed) applyEditorPermissions(member);
                 if (renewOnRecheck && member?.allowed === true) renewMapSession();
             }).finally(() => { checkingAccess = null; renewOnRecheck = false; });
         }
