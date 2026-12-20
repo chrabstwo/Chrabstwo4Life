@@ -1415,7 +1415,7 @@
         };
     }
 
-    function stwórzIkonę(jestZebrana, kolorEdycji, czyNieMam, offset = '') {
+    function stwórzIkonę(jestZebrana, kolorEdycji, czyNieMam, offset = '', niebieskaObwodka = false) {
         let kolor = jestZebrana ? "#00b894" : "#ff5252";
         if (isShared && czyNieMam) kolor = '#6b7280';
         if (isCukierki) {
@@ -1429,7 +1429,7 @@
 
         const pinSvg = `
             <svg width="30" height="42" viewBox="0 0 384 512" xmlns="http://www.w3.org/2000/svg">
-                <path fill="${kolor}" stroke="#ffffff" stroke-width="20" d="M172.268 501.67C26.97 291.031 0 269.413 0 192 0 85.961 85.961 0 192 0s192 85.961 192 192c0 77.413-26.97 99.031-172.268 309.67-9.535 13.774-29.93 13.773-39.464 0zM192 272c44.183 0 80-35.817 80-80s-35.817-80-80-80-80 35.817-80 80 35.817 80 80 80z"/>
+                <path fill="${kolor}" stroke="${niebieskaObwodka ? '#3b82f6' : '#ffffff'}" stroke-width="20" d="M172.268 501.67C26.97 291.031 0 269.413 0 192 0 85.961 85.961 0 192 0s192 85.961 192 192c0 77.413-26.97 99.031-172.268 309.67-9.535 13.774-29.93 13.773-39.464 0zM192 272c44.183 0 80-35.817 80-80s-35.817-80-80-80-80 35.817-80 80 35.817 80 80 80z"/>
             </svg>
         `;
         let klasaIkony = `custom-google-pin ${offset}`;
@@ -1447,12 +1447,15 @@
         const collected = new Set(ids);
         return [...publishedPointIds].reduce((total, key) => total + Number(collected.has(key)), 0);
     }
-    function aktualizujLicznik() {
-        const total = publishedPointIds.size;
-        const ownCollected = new Set(sharedStates.get(sharedOwnGroup)?.items ?? []);
+    function aktualizujLicznik(borrowedCount) {
+        const total = publishedPointIds.size + borrowedCount;
         byId('collected-count').textContent = isShared
-            ? rawPoints.reduce((n,point)=>n+Number(point.sourceCategory===sharedOwnGroup && ownCollected.has(point.sourceId)),0)
-            : countPublished(zebraneElementy);
+            ? rawPoints.reduce((n,point)=>{
+                const state = sharedStates.get(point.sourceCategory);
+                const collected = point.sourceCategory===sharedOwnGroup ? state?.items : state?.sharedItems;
+                return n+Number(!!collected?.includes(point.sourceId));
+            },0)
+            : countPublished(zebraneElementy) + borrowedCount;
         byId('total-count').textContent = isShared ? 140 : total;
         tell(category && pointsLoaded && total === 0 ? `${category.title} · punkty wkrótce` : '');
         renderSaveTooltip();
@@ -1495,7 +1498,8 @@
         warstwyMarkerow.forEach(m => map.removeLayer(m));
         warstwyMarkerow = [];
 
-        const visiblePoints = czyAdmin || isShared ? wszystkieElementyDane : [...wszystkieElementyDane,...borrowedMarkers()];
+        const borrowedPoints = isShared ? [] : borrowedMarkers();
+        const visiblePoints = czyAdmin || !borrowedPoints.length ? wszystkieElementyDane : [...wszystkieElementyDane,...borrowedPoints];
         visiblePoints.forEach((item, index) => {
             const borrowed = item.borrowed===true;
             const draftKey = renderedKeys.get(item);
@@ -1503,25 +1507,26 @@
             const strId = positiveId(idVal) ? String(idVal) : '';
             const published = !borrowed && publishedPointIds.has(strId);
             const sourceState = isShared ? sharedStates.get(item.sourceCategory) : null;
+            const foreignShared = isShared && item.sourceCategory!==sharedOwnGroup;
             const jestZebrana = borrowed || (published && (isShared ? !!sourceState?.items.includes(item.sourceId) : zebraneElementy.includes(strId)));
-            const czyNieMam = published && (isShared ? !!sourceState?.niemam[item.sourceId] : !!statusNieMam[strId]);
+            const czyNieMam = published && (isShared ? foreignShared && !!sourceState?.niemam[item.sourceId] : !!statusNieMam[strId]);
             const inConflict = czyAdmin && conflictPointIds.has(draftKey);
-            const editingColor = borrowed || (isShared && item.sourceCategory!==sharedOwnGroup && !jestZebrana && !czyNieMam) ? '#3b82f6'
+            const editingColor = foreignShared && !jestZebrana && !czyNieMam ? '#3b82f6'
                 : czyAdmin && Object.hasOwn(modyfikowaneElementy,draftKey) ? '#6b7280' : czyAdmin && (inConflict || externalPointIds.has(draftKey)) ? '#3b82f6' : '';
             if (isShared ? (ukryjZebrane && jestZebrana) || (ukryjBraki && czyNieMam) : !inConflict && ukryjZebrane && (jestZebrana || czyNieMam)) return;
 
             const storyStyle = isStory ? window.storyMarkerStyle(item.type) : null;
             const offset = overlappingPair?.[0] === draftKey ? 'conflict-pin-left' : overlappingPair?.[1] === draftKey ? 'conflict-pin-right' : '';
-            const icon = storyStyle && !editingColor ? L.divIcon({ className: 'custom-vector-icon', html: storyStyle.svg, iconSize: [38,38], iconAnchor: [19,19], popupAnchor: [0,-19] }) : stwórzIkonę(jestZebrana, editingColor, czyNieMam, offset);
+            const icon = storyStyle && !editingColor ? L.divIcon({ className: 'custom-vector-icon', html: storyStyle.svg, iconSize: [38,38], iconAnchor: [19,19], popupAnchor: [0,-19] }) : stwórzIkonę(jestZebrana, editingColor, czyNieMam, offset, borrowed || (foreignShared && jestZebrana));
             const marker = L.marker([item.y, item.x], { icon });
             marker.chrabstwoItem = item;
 
             let przyciskiHtml = '';
             if (borrowed) { przyciskiHtml = '<div style="font-size:11px;color:#94a3b8;">Zebrane na mapie wspólnej</div>'; }
             else if (isStory || !strId || !published) { przyciskiHtml = ''; }
-            else if (isShared) {
+            else if (foreignShared) {
                 przyciskiHtml = `<button class="collected-btn${jestZebrana ? ' uncollect' : ''}" onclick="przelaczStanPunktu('${strId}', '${jestZebrana ? 'niezebrane' : 'zebrane'}')">${jestZebrana ? '↶ Cofnij zebrane' : '✓ Zebrane'}</button>
-                    <button class="collected-btn grey-btn" onclick="przelaczStanPunktu('${strId}', 'niemam')" style="margin-top:4px;">${czyNieMam ? '↶ Cofnij brak' : '✕ Nie mam'}</button>`;
+                    <button class="collected-btn grey-btn" onclick="przelaczStanPunktu('${strId}', 'niemam')" style="margin-top:4px;">${czyNieMam ? '↶ Cofnij brak' : '✕ Brak'}</button>`;
             } else if (isCukierki) {
                 if (czyNieMam) {
                     przyciskiHtml = `
@@ -1537,7 +1542,8 @@
             } else {
                 const btnText = jestZebrana ? "✕ Nie mam" : "✓ Zebrane";
                 const btnClass = jestZebrana ? "collected-btn uncollect" : "collected-btn";
-                przyciskiHtml = `<button class="${btnClass}" onclick="przelaczStanPunktu('${strId}', 'zebrane')">${btnText}</button>`;
+                const action = isShared && jestZebrana ? 'niezebrane' : 'zebrane';
+                przyciskiHtml = `<button class="${btnClass}" onclick="przelaczStanPunktu('${strId}', '${action}')">${btnText}</button>`;
             }
 
             const draftUrl = czyAdmin && !staleDraft(draftKey) && draftFiles.get(draftKey)?.url;
@@ -1569,7 +1575,7 @@
             marker.addTo(map);
             warstwyMarkerow.push(marker);
         });
-        aktualizujLicznik();
+        aktualizujLicznik(borrowedPoints.length);
     }
 
     let rawPoints = [], loadedMapRevision = null;
@@ -1583,6 +1589,7 @@
         if (!client) return;
         await sharedReady.get(sourceCategory);
         if (sharedLeaving || accessStopped || !sharedBySource.has(shared.sourceKey(sourceCategory,sourceId))) return;
+        if (sourceCategory===sharedOwnGroup && action==='niemam') return;
         const state=client.current();
         const collected=new Set(state.items), missing={...state.niemam}, markedOnShared=new Set(state.sharedItems??[]);
         if (action==='niemam') {
@@ -1649,7 +1656,7 @@
                     sharedStates.set(source.id,state);
                     sharedModes.set(source.id,mode);
                     renderSharedCloud();
-                    if (pointsLoaded && (!prior || JSON.stringify([prior.items,prior.niemam])!==JSON.stringify([state.items,state.niemam]))) odswiezMarkeryNaMapie();
+                    if (pointsLoaded && (!prior || JSON.stringify([prior.items,prior.niemam,prior.sharedItems])!==JSON.stringify([state.items,state.niemam,state.sharedItems]))) odswiezMarkeryNaMapie();
                 }});
             sharedClients.set(source.id,client);
             sharedStates.set(source.id,client.current());
