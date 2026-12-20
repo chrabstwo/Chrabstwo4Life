@@ -1,14 +1,19 @@
 /* Browser-side progress. The Worker retains its existing endpoints and event IDs. */
-window.createMapProgress = function ({ storage, userId, eventId, base, cloud, onStatus, getToken = () => storage.getItem('discord_access_token'), fetcher = fetch, interval = 1150 }) {
+window.createMapProgress = function ({ storage, userId, eventId, base, cloud, onStatus, getToken = () => storage.getItem('discord_access_token'), fetcher = fetch, interval = 1150, runWrite = task => task() }) {
     const prefix = `chrabstwo_progress_v2:${userId}:${eventId}`;
     const ownerKey = `chrabstwo_legacy_owner:${eventId}`;
     const parse = (key, fallback) => { try { return JSON.parse(storage.getItem(key)) ?? fallback; } catch { return fallback; } };
-    const normalize = raw => ({
-        items: [...new Set((Array.isArray(raw?.items) ? raw.items : []).map(String))].sort(),
+    const normalize = raw => {
+        const items=[...new Set((Array.isArray(raw?.items) ? raw.items : []).map(String))].sort();
+        const known=new Set(items);
+        const sharedItems=[...new Set((Array.isArray(raw?.sharedItems)?raw.sharedItems:[]).map(String))].filter(id=>known.has(id)).sort();
+        return {
+        items, ...(sharedItems.length?{sharedItems}:{}),
         niemam: Object.fromEntries(Object.entries(raw?.niemam || {}).filter(([k, value]) => /^\d+$/.test(k) && value === true).sort(([a], [b]) => a.localeCompare(b))),
         updatedAt: typeof raw?.updatedAt === 'string' && Number.isFinite(Date.parse(raw.updatedAt)) ? raw.updatedAt : null
-    });
-    const same = (a, b) => JSON.stringify([a.items, a.niemam]) === JSON.stringify([b.items, b.niemam]);
+        };
+    };
+    const same = (a, b) => JSON.stringify([a.items, a.niemam, a.sharedItems]) === JSON.stringify([b.items, b.niemam, b.sharedItems]);
     const empty = () => normalize({});
     let local = parse(prefix, null);
     let state = normalize(local);
@@ -65,7 +70,7 @@ window.createMapProgress = function ({ storage, userId, eventId, base, cloud, on
         catch (error) { notify('error', error.status === 401 ? error.message : 'Nie udało się odczytać chmury.'); }
     }
     function update(next) {
-        persist({ ...next, updatedAt: new Date().toISOString() });
+        persist({ sharedItems:state.sharedItems, ...next, updatedAt: new Date().toISOString() });
         if (!cloud) { notify('local'); return; }
         if (['ready', 'synced', 'pending', 'saving'].includes(mode)) {
             if (mode !== 'saving') notify('pending');
@@ -116,7 +121,7 @@ window.createMapProgress = function ({ storage, userId, eventId, base, cloud, on
                 return false;
             } finally { currentWrite = null; }
         };
-        currentWrite = operations();
+        currentWrite = runWrite(operations);
         return currentWrite;
     }
     async function review() {
@@ -160,5 +165,9 @@ window.createMapProgress = function ({ storage, userId, eventId, base, cloud, on
         return true;
     }
     function busy() { return ['loading', 'pending', 'saving'].includes(mode); }
-    return { init, update, review, chooseLocal, chooseRemote, importLegacy, legacy, busy, current: () => state, canReview: () => cloud && ['conflict', 'error'].includes(mode), unsent: () => ['pending', 'saving', 'conflict', 'error'].includes(mode) };
+    async function flush() {
+        if (currentWrite) await currentWrite;
+        if (mode === 'pending') await write();
+    }
+    return { init, update, flush, review, chooseLocal, chooseRemote, importLegacy, legacy, busy, current: () => state, canReview: () => cloud && ['conflict', 'error'].includes(mode), unsent: () => ['pending', 'saving', 'conflict', 'error'].includes(mode) };
 };

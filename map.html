@@ -588,6 +588,12 @@
         .collected-btn.grey-btn { background: #334155; color: #cbd5e1; border: 1px solid #475569; }
         .collected-btn.grey-btn:hover { background: #475569; }
 
+        .progress-filter-row { margin-bottom: 10px; }
+        .progress-filter-row label { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; color: #cbd5e1; }
+        .progress-filter-row.shared { display: flex; align-items: center; gap: 10px; }
+        .progress-filter-row.shared label { gap: 5px; white-space: nowrap; }
+        .progress-filter-row input { accent-color: #00b894; width: 16px; height: 16px; cursor: pointer; flex: 0 0 16px; }
+        .marker-wspolne-brak { opacity: 0.5; }
         .marker-zebrany-cukierki {
             opacity: 0.25;
             filter: grayscale(100%);
@@ -726,10 +732,10 @@
     <div class="menu-section" id="event-menu" aria-label="Kategorie mapy"></div>
     <div class="menu-section" id="progress-section">
         <h4 id="progress-header-title">Postęp znajdziek</h4>
-        <label style="display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; margin-bottom: 10px; color: #cbd5e1;">
-            <input type="checkbox" id="hide-collected-chk" style="accent-color: #00b894; width: 16px; height: 16px; cursor: pointer;">
-            <span id="hide-collected-label">Ukryj zebrane</span>
-        </label>
+        <div id="progress-filter-row" class="progress-filter-row">
+            <label><input type="checkbox" id="hide-collected-chk"><span id="hide-collected-label">Ukryj zebrane</span></label>
+            <label id="hide-missing-label" hidden><input type="checkbox" id="hide-missing-chk"><span>Ukryj braki</span></label>
+        </div>
         <button id="reset-progress-btn" class="user-action-btn" style="background: #334155; font-size: 12px;">Zresetuj lokacje</button>
     </div>
 
@@ -800,9 +806,10 @@
 <section id="map-news" aria-label="Nowe znajdźki" aria-live="polite" hidden></section>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="progress-client.js"></script>
+<script src="progress-client.js?v=3"></script>
+<script src="shared-decorations.js?v=2"></script>
 <script src="map-admin-client.js?v=5"></script>
-<script src="map-news.js?v=6"></script>
+<script src="map-news.js?v=7"></script>
 <script src="story-markers.js"></script>
 <script type="module">
     const WORKER_URL = "https://patient-star-01ba.frebcraft17.workers.dev";
@@ -872,11 +879,20 @@
     const catalog = await adminClient.catalog(WORKER_URL, getToken()).catch(error => { handleMapAccessError(error); return null; });
     if (accessStopped) throw new Error('Brak dostępu do mapy');
     if (catalog) renewMapSession();
-    const groups = catalog?.events ?? [];
+    const shared = window.sharedDecorations;
+    const sharedCategory = {id:shared.id,title:'Ozdoby świąteczne wspólne',kind:'collectible'};
+    const groups = (catalog?.events ?? []).map(group => {
+        const entries = group.categories.filter(entry=>entry.id.toLowerCase()!==shared.id.toLowerCase());
+        return {...group,categories:group.id==='swieta2026'?[...entries,sharedCategory]:entries};
+    });
     const categories = groups.flatMap(group => group.categories);
     const requested = new URLSearchParams(location.search).get('event');
-    const category = categories.find(item => item.id === requested) || categories.find(item => item.id === catalog?.defaultCategory) || categories[0];
+    const selectedId = requested?.toLowerCase()===shared.id.toLowerCase()?shared.id:requested;
+    const category = categories.find(item => item.id === selectedId) || categories.find(item => item.id === catalog?.defaultCategory) || categories[0];
     const EVENT_NAME = category?.id;
+    const isShared = category===sharedCategory;
+    const sharedSources = shared.sources.flatMap(id=>{const item=categories.find(entry=>entry.id===id);return item?[item]:[];});
+    let sharedOwnGroup = null;
     // Only used to find drafts saved by the old editor; never used as a URL.
     const oldDraftFiles = new Map([['ozdoby2026', 'ozdoby26.json'], ['dynie2026', 'dynie26.json'], ['cukierki2026', 'cukierki26.json'], ['fabula2026', 'FABULAH.json']]);
     const isCukierki = category?.kind === 'npc';
@@ -894,6 +910,11 @@
                 link.textContent = entry.title;
                 link.href = `map.html?event=${encodeURIComponent(entry.id)}`;
                 if (entry === category) { link.classList.add('active'); link.setAttribute('aria-current', 'page'); }
+                if (isShared) link.addEventListener('click', event=>{
+                    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button>0) return;
+                    event.preventDefault();
+                    void leaveShared(link.href);
+                });
                 target.append(link);
             }
         }
@@ -923,6 +944,14 @@
                 group && Object.hasOwn(knownGroups,group.category) && knownGroups[group.category] === group.number) : [];
             adminAllowed = member.isAdmin === true;
             groupEditor = Boolean(category && groups.some(group => group.category === EVENT_NAME));
+            const own = sharedSources.find(source=>groups.some(group=>group.category===source.id))?.id ?? null;
+            if (sharedOwnGroup!==own) {
+                sharedOwnGroup=own;
+                if (pointsLoaded) {
+                    if (isShared) rebuildSharedPoints();
+                    else if (shared.sources.includes(EVENT_NAME)) { odswiezMarkeryNaMapie(); void refreshBorrowedProgress(); }
+                }
+            }
             if (displayName) {
                 byId('discord-display-name').textContent = [displayName,...groups.map(group=>`Ozdoby grupa ${group.number}`)].join(' · ');
                 byId('discord-display-name').hidden = false;
@@ -939,6 +968,11 @@
     byId('counter-progress').hidden = isStory;
     byId('progress-section').hidden = !category || isStory;
     byId('cloud-section').hidden = !category || isStory;
+    if (isShared) {
+        byId('progress-filter-row').classList.add('shared');
+        byId('hide-missing-label').hidden = false;
+        byId('reset-progress-btn').hidden = true;
+    }
     if (isCukierki) {
         byId('progress-header-title').textContent = 'Postęp NPC';
         byId('hide-collected-label').textContent = 'Ukryj odwiedzonych';
@@ -993,6 +1027,15 @@
         localStorage.setItem(hideKey, ukryjZebrane);
         odswiezMarkeryNaMapie();
     });
+    const sharedHideKey = `${hideKey}:missing`;
+    let ukryjBraki = isShared && localStorage.getItem(sharedHideKey) === 'true';
+    const hideMissingChk = byId('hide-missing-chk');
+    hideMissingChk.checked = ukryjBraki;
+    hideMissingChk.addEventListener('change', e => {
+        ukryjBraki = e.target.checked;
+        localStorage.setItem(sharedHideKey,ukryjBraki);
+        odswiezMarkeryNaMapie();
+    });
     const localModKey = `chrabstwo_map_admin_drafts:${discordUserId}:${EVENT_NAME}`;
     const legacyModKey = oldDraftFiles.has(EVENT_NAME) ? `chrabstwo_modyfikacje_${oldDraftFiles.get(EVENT_NAME)}` : null;
     let modyfikowaneElementy = Object.create(null), basePointsForDrafts = Object.create(null);
@@ -1034,8 +1077,8 @@
         renderLastSave('local', lastLocalSave);
         renderLastSave('cloud', lastCloudSave);
     }
-    const progress = category ? window.createMapProgress({ storage: localStorage, userId: discordUserId, eventId: EVENT_NAME,
-        base: WORKER_URL, cloud: category.cloud, getToken,
+    const progress = category && !isShared ? window.createMapProgress({ storage: localStorage, userId: discordUserId, eventId: EVENT_NAME,
+        base: WORKER_URL, cloud: category.cloud || shared.sources.includes(EVENT_NAME), getToken,
         onStatus(mode, state, remote, detail, local) {
             zebraneElementy = [...state.items];
             statusNieMam = { ...state.niemam };
@@ -1083,6 +1126,11 @@
         differences.hidden = !lines.length;
     }
     indicator.onclick = async () => {
+        if (isShared) {
+            const warning=sharedSources.find(source=>['conflict','error'].includes(sharedModes.get(source.id)));
+            if (warning) await leaveShared(`map.html?event=${encodeURIComponent(warning.id)}`);
+            return;
+        }
         if (!progress?.canReview() || reviewingCloud || choosingCloud) return;
         reviewingCloud = true;
         indicator.disabled = true;
@@ -1128,7 +1176,7 @@
     window.akcjaWyslijDoChmury = () => chooseCloud('local');
     window.akcjaPobierzZChmury = () => chooseCloud('cloud');
     byId('reset-progress-btn').onclick = () => {
-        if (!confirm('Zresetować postęp tylko w tej kategorii?')) return;
+        if (!progress || !confirm('Zresetować postęp tylko w tej kategorii?')) return;
         progress.update({ items: [], niemam: {} });
         odswiezMarkeryNaMapie();
     };
@@ -1273,7 +1321,7 @@
     };
 
     function odswiezPanelAdmina() {
-        const canEdit = adminAllowed || groupEditor;
+        const canEdit = !isShared && (adminAllowed || groupEditor);
         byId('admin-section').hidden = !canEdit;
         byId('map-editor-heading').textContent = adminAllowed ? 'Panel Administratora' : 'Edycja mapy';
         catalogButton.hidden = !adminAllowed;
@@ -1290,7 +1338,7 @@
         if (czyAdmin) odswiezKoszykZmian();
     }
     byId('admin-open-btn').onclick = async () => {
-        if (!(adminAllowed || groupEditor) || !pointsLoaded || czyAdmin || adminBusy || catalogBusy) return;
+        if (isShared || !(adminAllowed || groupEditor) || !pointsLoaded || czyAdmin || adminBusy || catalogBusy) return;
         adminBusy = true;
         sayAdmin('Wczytywanie aktualnej wersji z bazy…');
         odswiezPanelAdmina();
@@ -1369,6 +1417,7 @@
 
     function stwórzIkonę(jestZebrana, kolorEdycji, czyNieMam, offset = '') {
         let kolor = jestZebrana ? "#00b894" : "#ff5252";
+        if (isShared && czyNieMam) kolor = '#6b7280';
         if (isCukierki) {
             if (czyNieMam) {
                 kolor = "#6b7280";
@@ -1384,7 +1433,9 @@
             </svg>
         `;
         let klasaIkony = `custom-google-pin ${offset}`;
-        if (!kolorEdycji && isCukierki && czyNieMam) {
+        if (isShared && czyNieMam) {
+            klasaIkony += ' marker-wspolne-brak';
+        } else if (!kolorEdycji && isCukierki && czyNieMam) {
             klasaIkony += " marker-zebrany-cukierki";
         } else if (!kolorEdycji && jestZebrana) {
             klasaIkony += isCukierki ? "" : " marker-zebrany-dynie";
@@ -1398,14 +1449,18 @@
     }
     function aktualizujLicznik() {
         const total = publishedPointIds.size;
-        byId('collected-count').textContent = countPublished(zebraneElementy);
-        byId('total-count').textContent = total;
+        const ownCollected = new Set(sharedStates.get(sharedOwnGroup)?.items ?? []);
+        byId('collected-count').textContent = isShared
+            ? rawPoints.reduce((n,point)=>n+Number(point.sourceCategory===sharedOwnGroup && ownCollected.has(point.sourceId)),0)
+            : countPublished(zebraneElementy);
+        byId('total-count').textContent = isShared ? 140 : total;
         tell(category && pointsLoaded && total === 0 ? `${category.title} · punkty wkrótce` : '');
         renderSaveTooltip();
     }
 
     window.przelaczStanPunktu = function(id, action) {
         const key = String(id);
+        if (isShared) return markSharedPoint(key,action);
         if (!progress || isStory || !publishedPointIds.has(key) || (czyAdmin && action === 'niemam')) return;
         const items = new Set(zebraneElementy);
         const missing = { ...statusNieMam };
@@ -1440,16 +1495,20 @@
         warstwyMarkerow.forEach(m => map.removeLayer(m));
         warstwyMarkerow = [];
 
-        wszystkieElementyDane.forEach((item, index) => {
+        const visiblePoints = czyAdmin || isShared ? wszystkieElementyDane : [...wszystkieElementyDane,...borrowedMarkers()];
+        visiblePoints.forEach((item, index) => {
+            const borrowed = item.borrowed===true;
             const draftKey = renderedKeys.get(item);
             const idVal = item.id ?? draftKey ?? (index + 1);
             const strId = positiveId(idVal) ? String(idVal) : '';
-            const published = publishedPointIds.has(strId);
-            const jestZebrana = published && zebraneElementy.includes(strId);
-            const czyNieMam = published && !!statusNieMam[strId];
+            const published = !borrowed && publishedPointIds.has(strId);
+            const sourceState = isShared ? sharedStates.get(item.sourceCategory) : null;
+            const jestZebrana = borrowed || (published && (isShared ? !!sourceState?.items.includes(item.sourceId) : zebraneElementy.includes(strId)));
+            const czyNieMam = published && (isShared ? !!sourceState?.niemam[item.sourceId] : !!statusNieMam[strId]);
             const inConflict = czyAdmin && conflictPointIds.has(draftKey);
-            const editingColor = czyAdmin && Object.hasOwn(modyfikowaneElementy, draftKey) ? '#6b7280' : czyAdmin && (inConflict || externalPointIds.has(draftKey)) ? '#3b82f6' : '';
-            if (!inConflict && ukryjZebrane && (jestZebrana || czyNieMam)) return;
+            const editingColor = borrowed || (isShared && item.sourceCategory!==sharedOwnGroup && !jestZebrana && !czyNieMam) ? '#3b82f6'
+                : czyAdmin && Object.hasOwn(modyfikowaneElementy,draftKey) ? '#6b7280' : czyAdmin && (inConflict || externalPointIds.has(draftKey)) ? '#3b82f6' : '';
+            if (isShared ? (ukryjZebrane && jestZebrana) || (ukryjBraki && czyNieMam) : !inConflict && ukryjZebrane && (jestZebrana || czyNieMam)) return;
 
             const storyStyle = isStory ? window.storyMarkerStyle(item.type) : null;
             const offset = overlappingPair?.[0] === draftKey ? 'conflict-pin-left' : overlappingPair?.[1] === draftKey ? 'conflict-pin-right' : '';
@@ -1458,8 +1517,12 @@
             marker.chrabstwoItem = item;
 
             let przyciskiHtml = '';
-            if (isStory || !strId || !published) { przyciskiHtml = ''; }
-            else if (isCukierki) {
+            if (borrowed) { przyciskiHtml = '<div style="font-size:11px;color:#94a3b8;">Zebrane na mapie wspólnej</div>'; }
+            else if (isStory || !strId || !published) { przyciskiHtml = ''; }
+            else if (isShared) {
+                przyciskiHtml = `<button class="collected-btn${jestZebrana ? ' uncollect' : ''}" onclick="przelaczStanPunktu('${strId}', '${jestZebrana ? 'niezebrane' : 'zebrane'}')">${jestZebrana ? '↶ Cofnij zebrane' : '✓ Zebrane'}</button>
+                    <button class="collected-btn grey-btn" onclick="przelaczStanPunktu('${strId}', 'niemam')" style="margin-top:4px;">${czyNieMam ? '↶ Cofnij brak' : '✕ Nie mam'}</button>`;
+            } else if (isCukierki) {
                 if (czyNieMam) {
                     przyciskiHtml = `
                         <button class="collected-btn" onclick="przelaczStanPunktu('${strId}', 'odwiedzony')">✓ Odwiedzony NPC</button>
@@ -1487,6 +1550,7 @@
                 <div class="popup-box">
                     <div style="font-size: 13px; color: #f8fafc; margin-bottom: ${czyAdmin ? 2 : 6}px;"><b>${storyStyle ? esc(storyStyle.nazwa) : `Znajdźka #${esc(displayNumber(item, idVal))}`}</b></div>
                     ${czyAdmin ? `<div style="font-size: 11px; color: #94a3b8; margin-bottom: 6px;"><div>Y: <b>${esc(item.y)}</b>, X: <b>${esc(item.x)}</b></div>${pointCredit(draftKey)}</div>` : ''}
+                    ${(isShared || borrowed) ? `<div style="font-size:11px;color:#94a3b8;margin-bottom:6px;">Ozdoby grupa ${shared.sources.indexOf(item.sourceCategory)+1}</div>` : ''}
                     ${descHtml}
                     ${imgHtml}
                     ${przyciskiHtml}
@@ -1509,6 +1573,109 @@
     }
 
     let rawPoints = [], loadedMapRevision = null;
+    const sharedRecords = new Map(), sharedClients = new Map(), sharedModes = new Map(), sharedStates = new Map(), sharedReady = new Map();
+    async function markSharedPoint(number,action) {
+        if (sharedLeaving || !publishedPointIds.has(number) || !['zebrane','niezebrane','niemam'].includes(action)) return;
+        const point=sharedByNumber.get(number);
+        if (!point) return;
+        const {sourceCategory,sourceId}=point;
+        const client=sharedClients.get(sourceCategory);
+        if (!client) return;
+        await sharedReady.get(sourceCategory);
+        if (sharedLeaving || accessStopped || !sharedBySource.has(shared.sourceKey(sourceCategory,sourceId))) return;
+        const state=client.current();
+        const collected=new Set(state.items), missing={...state.niemam}, markedOnShared=new Set(state.sharedItems??[]);
+        if (action==='niemam') {
+            if (missing[sourceId]) delete missing[sourceId];
+            else { missing[sourceId]=true; collected.delete(sourceId); }
+        } else {
+            delete missing[sourceId];
+            if (action==='niezebrane') collected.delete(sourceId);
+            else { collected.add(sourceId); if (sourceCategory!==sharedOwnGroup) markedOnShared.add(sourceId); }
+        }
+        client.update({items:[...collected],niemam:missing,sharedItems:[...markedOnShared].filter(id=>collected.has(id))});
+        map.closePopup();
+    }
+    let sharedBySource = new Map(), sharedByNumber = new Map(), sharedStarted = false, sharedLeaving = false;
+    const borrowedStates=new Map(), borrowedSources=new Map();
+    let borrowedLoad=null, borrowedRecheck=0;
+    function borrowedMarkers() {
+        if (!sharedOwnGroup || sharedOwnGroup!==EVENT_NAME || !borrowedSources.size) return [];
+        const records=new Map(borrowedSources);
+        records.set(sharedOwnGroup,{points:rawPoints});
+        return shared.merge(records,sharedOwnGroup).points.filter(point=>point.sourceCategory!==sharedOwnGroup &&
+            borrowedStates.get(point.sourceCategory)?.sharedItems?.includes(point.sourceId)).map(point=>({...point,borrowed:true}));
+    }
+    async function fillBorrowedSources() {
+        const sources=sharedSources.filter(source=>source.id!==EVENT_NAME);
+        if (!sources.some(source=>borrowedStates.get(source.id)?.sharedItems?.length)) { borrowedSources.clear(); return; }
+        if (sources.every(source=>borrowedSources.has(source.id))) return;
+        try {
+            const records=await Promise.all(sources.map(source=>adminClient.points(WORKER_URL,source.id,getToken())));
+            if (!accessStopped) sources.forEach((source,i)=>borrowedSources.set(source.id,records[i]));
+        } catch(error) { handleMapAccessError(error); }
+    }
+    function refreshBorrowedProgress() {
+        if (isShared || !pointsLoaded || sharedOwnGroup!==EVENT_NAME || accessStopped || borrowedLoad) return borrowedLoad;
+        if (Date.now()-borrowedRecheck<30000) return null;
+        borrowedRecheck=Date.now();
+        const sources=sharedSources.filter(source=>source.id!==EVENT_NAME);
+        borrowedLoad=Promise.all(sources.map(async source=>{
+            const client=window.createMapProgress({storage:localStorage,userId:discordUserId,eventId:source.id,
+                base:WORKER_URL,cloud:true,getToken,onStatus(){}});
+            await client.init(); borrowedStates.set(source.id,client.current());
+        })).then(fillBorrowedSources).then(()=>{ if (!accessStopped && !czyAdmin) odswiezMarkeryNaMapie(); })
+            .finally(()=>{borrowedLoad=null;});
+        return borrowedLoad;
+    }
+    function renderSharedCloud() {
+        const states = sharedSources.map(source=>sharedModes.get(source.id));
+        const warning = sharedSources.find(source=>['error','conflict'].includes(sharedModes.get(source.id)));
+        const busy = states.some(mode=>['pending','saving'].includes(mode));
+        const waiting = states.some(mode=>!mode || mode==='loading');
+        indicator.disabled = !warning;
+        indicator.setAttribute('data-mode',warning ? sharedModes.get(warning.id) : busy ? 'saving' : waiting ? 'loading' : 'synced');
+        indicator.textContent = warning ? 'Sprawdź zapis grupy — kliknij' : busy ? 'Zapisywanie w chmurze…' : waiting ? 'Sprawdzanie chmury…' : '✓ Postępy grup gotowe';
+        indicator.title = warning?.title ?? '';
+    }
+    function startSharedProgress() {
+        if (sharedStarted) return;
+        sharedStarted = true;
+        const runWrite = shared.writeQueue();
+        for (const source of sharedSources) {
+            const client=window.createMapProgress({storage:localStorage,userId:discordUserId,eventId:source.id,
+                base:WORKER_URL,cloud:true,getToken,runWrite,onStatus(mode,state) {
+                    const prior=sharedStates.get(source.id);
+                    sharedStates.set(source.id,state);
+                    sharedModes.set(source.id,mode);
+                    renderSharedCloud();
+                    if (pointsLoaded && (!prior || JSON.stringify([prior.items,prior.niemam])!==JSON.stringify([state.items,state.niemam]))) odswiezMarkeryNaMapie();
+                }});
+            sharedClients.set(source.id,client);
+            sharedStates.set(source.id,client.current());
+        }
+        renderSharedCloud();
+        for (const [id,client] of sharedClients) sharedReady.set(id,client.init());
+    }
+    async function leaveShared(url) {
+        if (sharedLeaving) return;
+        sharedLeaving = true;
+        try { await Promise.all([...sharedClients.values()].map(client=>client.flush())); }
+        finally { window.location.assign(url); }
+    }
+    function rebuildSharedPoints() {
+        const result=shared.merge(sharedRecords,sharedOwnGroup);
+        rawPoints=result.points;
+        sharedBySource=result.bySource;
+        sharedByNumber=result.byNumber;
+        applyDrafts();
+    }
+    async function loadSharedSources(sources,accept=()=>true) {
+        const results=await Promise.all(sources.map(source=>adminClient.points(WORKER_URL,source.id,getToken())));
+        if (accessStopped || !accept()) return false;
+        sources.forEach((source,index)=>sharedRecords.set(source.id,results[index]));
+        return true;
+    }
     const seenMapRevisions = new Set();
     function trackMapRevision(value) {
         loadedMapRevision = value;
@@ -1697,9 +1864,13 @@
     async function uruchomMapę() {
         retry.disabled = true;
         try {
-            const result = await adminClient.points(WORKER_URL, EVENT_NAME, getToken());
-            rawPoints = result.points;
-            trackMapRevision(result.revision);
+            if (isShared) {
+                if (!await loadSharedSources(sharedSources)) return;
+            } else {
+                const result = await adminClient.points(WORKER_URL, EVENT_NAME, getToken());
+                rawPoints = result.points;
+                trackMapRevision(result.revision);
+            }
         } catch (error) {
             handleMapAccessError(error);
             if (!accessStopped) showMapError(() => void uruchomMapę());
@@ -1708,9 +1879,9 @@
         finally { retry.disabled = false; spinner.style.display = 'none'; }
         pointsLoaded = true;
         mapError.hidden = true;
-        applyDrafts();
+        if (isShared) rebuildSharedPoints(); else applyDrafts();
         odswiezPanelAdmina();
-        focusRequestedPoint();
+        if (!isShared) { focusRequestedPoint(); void refreshBorrowedProgress(); }
         startNews();
     }
 
@@ -2142,10 +2313,27 @@
         } catch (error) { handleMapAccessError(error); }
         finally { refreshingNewsPoints = false; }
     }
+    async function refreshSharedPoints(revisions,forceCategory=null) {
+        if (!isShared || refreshingNewsPoints || !pointsLoaded || (popupOpen && !forceCategory)) return;
+        const sources=sharedSources.filter(source=>source.id===forceCategory || (typeof revisions?.[source.id]==='string' && revisions[source.id]!==sharedRecords.get(source.id)?.revision));
+        if (!sources.length) return;
+        refreshingNewsPoints=true;
+        try { if (await loadSharedSources(sources,()=>!popupOpen || !!forceCategory)) rebuildSharedPoints(); }
+        catch(error) { handleMapAccessError(error); }
+        finally { refreshingNewsPoints=false; }
+    }
     async function locateNewsItem(item) {
+        if (isShared && sharedSources.some(source=>source.id===item.categoryId)) {
+            const key=shared.sourceKey(item.categoryId,item.id);
+            if (!sharedBySource.has(key)) await refreshSharedPoints(null,item.categoryId);
+            const point=sharedBySource.get(key);
+            if (point) { map.closePopup(); map.flyTo([point.y,point.x],Math.max(map.getZoom(),2),{duration:0.45}); }
+            return;
+        }
         if (item.categoryId !== EVENT_NAME) {
             const target = new URLSearchParams({event:item.categoryId,focus:item.id});
-            window.location.assign(`map.html?${target}`);
+            if (isShared) await leaveShared(`map.html?${target}`);
+            else window.location.assign(`map.html?${target}`);
             return;
         }
         requestedFocus = item.id;
@@ -2158,7 +2346,8 @@
         newsStarted = true;
         newsController = window.startMapNews({host:byId('map-news'),userId:discordUserId,
             read: since => accessStopped ? null : adminClient.news(WORKER_URL,EVENT_NAME,getToken(),since),
-            onRevision: updateNewsPoints,
+            onRevision: isShared ? () => {} : updateNewsPoints,
+            onRevisions: isShared ? refreshSharedPoints : null,
             onLocate: locateNewsItem,
             onError: handleMapAccessError});
     }
@@ -2176,8 +2365,12 @@
         }
         return checkingAccess;
     }
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) void recheckMapAccess(); });
-    window.addEventListener('pageshow', event => { if (event.persisted) void recheckMapAccess(true); });
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) { void recheckMapAccess(); void refreshBorrowedProgress(); }
+    });
+    window.addEventListener('pageshow', event => {
+        if (event.persisted) { void recheckMapAccess(true); void refreshBorrowedProgress(); }
+    });
     function scheduleAccessCheck() {
         if (accessStopped) return;
         setTimeout(async () => {
@@ -2190,6 +2383,7 @@
     if (!catalog) showMapError(() => location.reload());
     else if (!category) { spinner.style.display = 'none'; startNews(); }
     else {
+        if (isShared) startSharedProgress();
         void uruchomMapę();
         if (progress) {
             const state = progress.current();

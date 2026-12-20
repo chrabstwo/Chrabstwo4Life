@@ -1,5 +1,5 @@
 /* Private map publication notifications, one timer per tab. */
-window.startMapNews = function ({host, userId, read, onRevision, onLocate, onError}) {
+window.startMapNews = function ({host, userId, read, onRevision, onRevisions, onLocate, onError}) {
     const duration = 30000, maxVisible = 5;
     const key = `chrabstwo_map_news_v1:${userId}`;
     const idPattern = /^[1-9]\d{0,11}$/;
@@ -143,6 +143,7 @@ window.startMapNews = function ({host, userId, read, onRevision, onLocate, onErr
             if (!since) { since = response.now; persist(); }
             else receive(response.batches);
             if (typeof response.currentRevision === 'string') await onRevision(response.currentRevision);
+            if (response.categoryRevisions && onRevisions) await onRevisions(response.categoryRevisions);
         } catch (error) {
             if ([401,403,404].includes(error?.status)) stopped = true;
             onError(error);
