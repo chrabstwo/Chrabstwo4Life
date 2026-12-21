@@ -1,6 +1,7 @@
 /* Private map publication notifications, one timer per tab. */
 window.startMapNews = function ({host, userId, read, onRevision, onRevisions, onLocate, onError}) {
     const duration = 30000, maxVisible = 5;
+    const activeInterval = 60000, backgroundInterval = 5 * 60000;
     const key = `chrabstwo_map_news_v1:${userId}`;
     const idPattern = /^[1-9]\d{0,11}$/;
     const categoryPattern = /^[a-z][a-z0-9_-]{1,47}$/;
@@ -105,7 +106,7 @@ window.startMapNews = function ({host, userId, read, onRevision, onRevisions, on
         if (active) {
             if (soundRequested && (audio?.state !== 'running' || pendingSounds)) void unlockSound();
             void poll();
-        }
+        } else schedulePoll();
     }
     document.addEventListener('visibilitychange',activityChanged);
     window.addEventListener('focus',activityChanged);
@@ -133,6 +134,10 @@ window.startMapNews = function ({host, userId, read, onRevision, onRevisions, on
         }
     }
     let pollTimer, inFlight = false, stopped = false;
+    function schedulePoll() {
+        clearTimeout(pollTimer);
+        if (!stopped && !inFlight) pollTimer = setTimeout(poll,active ? activeInterval : backgroundInterval);
+    }
     async function poll() {
         if (inFlight || stopped) return;
         clearTimeout(pollTimer); inFlight = true;
@@ -149,7 +154,7 @@ window.startMapNews = function ({host, userId, read, onRevision, onRevisions, on
             onError(error);
         } finally {
             inFlight = false;
-            if (!stopped) pollTimer = setTimeout(poll,active ? 15000 : 30000);
+            schedulePoll();
         }
     }
     render(); void poll();
