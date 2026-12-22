@@ -399,6 +399,7 @@
         }
         .cloud-col-state { font-size: 12px; color: #cbd5e1; line-height: 1.4; margin-top: 5px; }
         .admin-image-fields input:disabled, .admin-image-fields .is-disabled { opacity: .45; }
+        #admin-img-url:disabled { background: #334155; cursor: not-allowed; }
         .admin-image-fields input:disabled, .admin-image-fields input:disabled::file-selector-button { cursor: not-allowed; }
         #cloud-differences { font-size: 12px; color: #cbd5e1; white-space: pre-line; margin: -4px 0 12px; }
         .cloud-btn {
@@ -1055,18 +1056,18 @@
     let reviewingCloud = false;
     let choosingCloud = false;
     let lastLocalSave = null, lastCloudSave = null;
-    function saveStateLabel(record) {
+    function saveStateLabel(record, showMissing = true) {
         const collected = countPublished(record.items);
         const total = pointsLoaded ? publishedPointIds.size : '—';
-        const missing = countPublished(Object.keys(record.niemam));
-        return `Stan: ${collected}/${total}${isCukierki || missing ? ` · ${missing} „Nie ma”` : ''}`;
+        const missing = showMissing ? countPublished(Object.keys(record.niemam)) : 0;
+        return `Stan: ${collected}/${total}${showMissing && (isCukierki || missing) ? ` · ${missing} „Nie ma”` : ''}`;
     }
     function renderLastSave(side, record) {
         byId(`sidebar-${side}-save`).hidden = !record;
         const time = byId(`sidebar-${side}-time`);
         time.textContent = record ? timeLabel(record.updatedAt) : '';
         time.dateTime = record?.updatedAt || '';
-        byId(`sidebar-${side}-state`).textContent = record ? saveStateLabel(record) : '';
+        byId(`sidebar-${side}-state`).textContent = record ? saveStateLabel(record, false) : '';
     }
     function renderSaveTooltip() {
         const visible = indicator.getAttribute('data-mode') === 'synced' && !!(lastLocalSave || lastCloudSave);
@@ -2157,8 +2158,8 @@
         const type = isStory ? `<label for="admin-type">Typ punktu</label><select id="admin-type">${storyTypes.map(t => `<option value="${t}" ${item.type === t ? 'selected' : ''}>${esc(window.storyMarkerStyle(t).nazwa)}</option>`).join('')}</select>` : '';
         return `${type}<label for="admin-desc">Opis (opcjonalnie)</label><textarea id="admin-desc" rows="2">${esc(item.desc)}</textarea>
             <div class="admin-image-fields">
-                <label for="admin-img-url">Link do zdjęcia (opcjonalnie)</label>
-                <input type="text" inputmode="url" id="admin-img-url" value="${esc(item.imageKey ? '' : item.img)}" placeholder="https://…" autocomplete="off">
+                <label for="admin-img-url" class="is-disabled">Link do zdjęcia (wyłączony)</label>
+                <input type="text" inputmode="url" id="admin-img-url" value="${esc(item.imageKey ? '' : item.img)}" placeholder="https://…" autocomplete="off" disabled>
                 <label for="admin-img-file">Albo wklej obraz (Ctrl+V) w tym oknie lub wybierz plik</label>
                 <input type="file" id="admin-img-file" accept="${adminClient.imageTypes.join(',')}">
                 <img class="popup-img admin-preview" alt="Podgląd zdjęcia" referrerpolicy="no-referrer" hidden>
@@ -2173,7 +2174,6 @@
         const preview = root.querySelector('.admin-preview');
         const clear = root.querySelector('.admin-image-clear');
         const feedback = root.querySelector('.admin-image-feedback');
-        const urlLabel = root.querySelector('label[for="admin-img-url"]');
         const fileLabel = root.querySelector('label[for="admin-img-file"]');
         const submit = root.querySelector('.admin-save-point');
         let objectUrl = '', revision = 0, releasePreview, mountedKey = '';
@@ -2189,9 +2189,7 @@
         }
         function dispose() { dropSelection(); releasePreview?.(); }
         function refreshLocks() {
-            url.disabled = editor.loading || !!editor.blob || editor.keepFile;
             file.disabled = !!url.value.trim();
-            urlLabel.classList.toggle('is-disabled', url.disabled);
             fileLabel.classList.toggle('is-disabled', file.disabled);
         }
         function refreshImage() {
@@ -2237,7 +2235,6 @@
             editor.tell(url.value.trim() && !safeImage(url.value.trim()) ? 'Podaj poprawny adres zdjęcia (HTTP/HTTPS).' : '');
             refreshImage();
         }
-        url.oninput = () => { if (!url.disabled) resetImage(); };
         url.addEventListener('mousedown', event => event.stopPropagation());
         file.onchange = () => { const selected = file.files?.[0]; file.value = ''; void selectImage(selected); };
         clear.onclick = () => { url.value = ''; resetImage(); };
